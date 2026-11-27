@@ -6,7 +6,7 @@ requires-python = ">=3.13"
 dependencies = [
   "fastapi>=0.116.0,<1.0.0",
   "uvicorn[standard]>=0.35.0,<1.0.0",
-  "pydantic>=2.11.0,<3.0.0",
+  "pydantic[email]>=2.11.0,<3.0.0",
   "pydantic-settings>=2.10.0,<3.0.0",
   "sqlalchemy[asyncio]>=2.0.43,<3.0.0",
   "alembic>=1.16.0,<2.0.0",
@@ -44,7 +44,8 @@ select = ["E", "F", "I", "B", "UP", "S"]
 ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101"]
+"tests/**/*.py" = ["S101", "S105", "E501"]
+"app/modules/**/router.py" = ["B008"]
 
 [tool.mypy]
 python_version = "3.13"

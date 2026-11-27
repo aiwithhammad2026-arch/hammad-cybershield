@@ -1,0 +1,4 @@
+* text=auto
+
+apps/api/openapi.json text eol=lf
+apps/web/src/api/schema.d.ts text eol=lf

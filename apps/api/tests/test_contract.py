@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+
+DOCUMENTED_ENDPOINTS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/health"),
+    ("GET", "/api/v1/auth/session"),
+    ("POST", "/api/v1/auth/register"),
+    ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/logout"),
+    ("POST", "/api/v1/auth/forgot-password"),
+    ("POST", "/api/v1/auth/reset-password"),
+    ("GET", "/api/v1/me"),
+    ("PATCH", "/api/v1/me"),
+    ("DELETE", "/api/v1/me"),
+    ("POST", "/api/v1/me/password"),
+    ("GET", "/api/v1/me/sessions"),
+    ("DELETE", "/api/v1/me/sessions/{session_id}"),
+    ("GET", "/api/v1/dashboard/summary"),
+    ("GET", "/api/v1/projects"),
+    ("POST", "/api/v1/projects"),
+    ("GET", "/api/v1/projects/{project_id}"),
+    ("PATCH", "/api/v1/projects/{project_id}"),
+    ("DELETE", "/api/v1/projects/{project_id}"),
+    ("POST", "/api/v1/projects/{project_id}/verify"),
+    ("GET", "/api/v1/scans"),
+    ("POST", "/api/v1/scans"),
+    ("GET", "/api/v1/scans/{scan_id}"),
+    ("POST", "/api/v1/scans/{scan_id}/cancel"),
+    ("GET", "/api/v1/findings"),
+    ("GET", "/api/v1/findings/{finding_id}"),
+    ("PATCH", "/api/v1/findings/{finding_id}"),
+    ("GET", "/api/v1/reports"),
+    ("POST", "/api/v1/reports"),
+    ("GET", "/api/v1/reports/{report_id}"),
+    ("GET", "/api/v1/reports/{report_id}/download"),
+    ("DELETE", "/api/v1/reports/{report_id}"),
+    ("GET", "/api/v1/notifications"),
+    ("PATCH", "/api/v1/notifications/{notification_id}"),
+    ("POST", "/api/v1/notifications/read-all"),
+    ("DELETE", "/api/v1/notifications"),
+    ("GET", "/api/v1/assistant/status"),
+    ("GET", "/api/v1/assistant/messages"),
+    ("POST", "/api/v1/assistant/messages"),
+}
+
+
+def _client() -> TestClient:
+    return TestClient(create_app())
+
+
+def _openapi_paths() -> set[tuple[str, str]]:
+    app = create_app()
+    schema = app.openapi()
+    endpoints: set[tuple[str, str]] = set()
+    for path, methods in schema.get("paths", {}).items():
+        for method in methods:
+            if method.lower() in {"get", "post", "patch", "delete", "put"}:
+                endpoints.add((method.upper(), path))
+    return endpoints
+
+
+def test_documented_endpoints_exist_and_no_extra_api_routes() -> None:
+    actual = {ep for ep in _openapi_paths() if ep[1].startswith("/api/v1")}
+    assert actual == DOCUMENTED_ENDPOINTS
+
+
+def test_stub_endpoints_return_not_implemented_with_error_format() -> None:
+    client = _client()
+    samples: list[tuple[str, str, dict[str, Any] | None]] = [
+        ("GET", "/api/v1/auth/session", None),
+        ("POST", "/api/v1/auth/login", {"email": "a@example.com", "password": "long-enough-password"}),
+        ("GET", "/api/v1/projects", None),
+        ("POST", "/api/v1/scans", {"project_id": "p", "path": "/", "authorized": True}),
+        ("GET", "/api/v1/reports/123/download", None),
+    ]
+    for method, path, body in samples:
+        response = client.request(method, path, json=body)
+        assert response.status_code == 501
+        assert response.headers.get("X-Request-ID")
+        payload = response.json()
+        assert payload["error"]["code"] == "NOT_IMPLEMENTED"
+        assert payload["error"]["message"]
+        assert payload["error"]["request_id"] == response.headers["X-Request-ID"]
+        assert isinstance(payload["error"]["fields"], dict)
+
+
+def test_validation_error_format_and_no_submitted_values() -> None:
+    client = _client()
+    secret_password = "SUPER_SECRET_PASSWORD_123!"
+    secret_token = "SECRET_RESET_TOKEN_ABC"
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "name": "",
+            "email": "not-an-email",
+            "password": secret_password,
+            "accept_terms": False,
+            "extra": "nope",
+        },
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert body["error"]["request_id"]
+    assert response.headers.get("X-Request-ID") == body["error"]["request_id"]
+    assert isinstance(body["error"]["fields"], dict)
+    text = json.dumps(body)
+    assert secret_password not in text
+    assert "SUPER_SECRET_PASSWORD" not in text
+
+    response2 = client.post(
+        "/api/v1/auth/reset-password",
+        json={"token": secret_token, "password": "short"},
+    )
+    assert response2.status_code == 422
+    assert secret_token not in json.dumps(response2.json())
+
+
+def test_404_405_500_use_error_format() -> None:
+    client = _client()
+
+    response_404 = client.get("/api/v1/does-not-exist")
+    assert response_404.status_code == 404
+    assert response_404.json()["error"]["code"] == "NOT_FOUND"
+    assert response_404.headers.get("X-Request-ID")
+
+    response_405 = client.post("/api/v1/health")
+    assert response_405.status_code == 405
+    assert response_405.json()["error"]["code"] == "METHOD_NOT_ALLOWED"
+    assert response_405.headers.get("X-Request-ID")
+
+    boom_app = create_app()
+
+    @boom_app.get("/api/v1/boom")
+    async def boom() -> dict[str, str]:
+        raise RuntimeError("secret-db-password")
+
+    boom_client = TestClient(boom_app, raise_server_exceptions=False)
+    response_500 = boom_client.get("/api/v1/boom")
+    assert response_500.status_code == 500
+    payload = response_500.json()
+    assert payload["error"]["code"] == "INTERNAL_ERROR"
+    assert payload["error"]["message"] == "Internal server error."
+    assert "secret-db-password" not in json.dumps(payload)
+    assert response_500.headers.get("X-Request-ID")
+
+
+def test_openapi_has_no_password_or_token_hash_fields() -> None:
+    schema = create_app().openapi()
+    text = json.dumps(schema)
+    assert "password_hash" not in text
+    assert "token_hash" not in text
+
+
+def test_documented_limits_and_validation_rules() -> None:
+    client = _client()
+
+    # password length 12-128
+    r = client.post("/api/v1/auth/register", json={"name": "A", "email": "a@example.com", "password": "short", "accept_terms": True})
+    assert r.status_code == 422
+    r = client.post("/api/v1/auth/register", json={"name": "A", "email": "a@example.com", "password": "x" * 129, "accept_terms": True})
+    assert r.status_code == 422
+
+    # accept_terms must be true
+    r = client.post("/api/v1/auth/register", json={"name": "A", "email": "a@example.com", "password": "long-enough-password", "accept_terms": False})
+    assert r.status_code == 422
+
+    # page_size max 100
+    r = client.get("/api/v1/projects?page_size=101")
+    assert r.status_code == 422
+
+    # allow-listed sort
+    r = client.get("/api/v1/projects?sort=drop_table")
+    assert r.status_code == 422
+
+    # assistant content max 1000
+    r = client.post("/api/v1/assistant/messages", json={"finding_id": "f1", "content": "x" * 1001})
+    assert r.status_code == 422
+
+
+def test_scan_path_validation_and_authorized_true() -> None:
+    client = _client()
+    base = {"project_id": "p1", "authorized": True, "path": "/"}
+    bad_paths = [
+        "no-slash",
+        "/ok?query=1",
+        "/ok#frag",
+        "https://evil.com/path",
+        "//evil.com",
+        "/a\\b",
+        "/",
+    ]
+    # valid "/" should not be rejected for path itself (it will be 501 stub)
+    ok = client.post("/api/v1/scans", json=base)
+    assert ok.status_code == 501
+
+    for path in bad_paths[:-1]:
+        r = client.post("/api/v1/scans", json={**base, "path": path})
+        assert r.status_code == 422, path
+
+    # authorized must be true
+    r = client.post("/api/v1/scans", json={"project_id": "p1", "path": "/", "authorized": False})
+    assert r.status_code == 422
+
+
+def test_scan_path_length_limit() -> None:
+    client = _client()
+    base = {"project_id": "p1", "authorized": True}
+    path_512 = "/" + "a" * 511
+    path_513 = "/" + "a" * 512
+
+    ok = client.post("/api/v1/scans", json={**base, "path": path_512})
+    assert ok.status_code == 501
+
+    too_long = client.post("/api/v1/scans", json={**base, "path": path_513})
+    assert too_long.status_code == 422
+
+
+
+def test_every_stub_returns_501_not_implemented() -> None:
+    client = _client()
+    valid_bodies: dict[tuple[str, str], dict[str, Any] | None] = {
+        ("GET", "/api/v1/auth/session"): None,
+        ("POST", "/api/v1/auth/register"): {"name": "A", "email": "a@example.com", "password": "long-enough-password", "accept_terms": True},
+        ("POST", "/api/v1/auth/login"): {"email": "a@example.com", "password": "long-enough-password"},
+        ("POST", "/api/v1/auth/logout"): None,
+        ("POST", "/api/v1/auth/forgot-password"): {"email": "a@example.com"},
+        ("POST", "/api/v1/auth/reset-password"): {"token": "tok", "password": "long-enough-password"},
+        ("GET", "/api/v1/me"): None,
+        ("PATCH", "/api/v1/me"): {"name": "New"},
+        ("DELETE", "/api/v1/me"): {"password": "long-enough-password"},
+        ("POST", "/api/v1/me/password"): {"current_password": "long-enough-password", "new_password": "long-enough-password"},
+        ("GET", "/api/v1/me/sessions"): None,
+        ("DELETE", "/api/v1/me/sessions/{session_id}"): None,
+        ("GET", "/api/v1/dashboard/summary"): None,
+        ("GET", "/api/v1/projects"): None,
+        ("POST", "/api/v1/projects"): {"name": "P", "domain": "example.com"},
+        ("GET", "/api/v1/projects/{project_id}"): None,
+        ("PATCH", "/api/v1/projects/{project_id}"): {"name": "P2"},
+        ("DELETE", "/api/v1/projects/{project_id}"): None,
+        ("POST", "/api/v1/projects/{project_id}/verify"): {"method": "dns"},
+        ("GET", "/api/v1/scans"): None,
+        ("POST", "/api/v1/scans"): {"project_id": "p1", "path": "/", "authorized": True},
+        ("GET", "/api/v1/scans/{scan_id}"): None,
+        ("POST", "/api/v1/scans/{scan_id}/cancel"): None,
+        ("GET", "/api/v1/findings"): None,
+        ("GET", "/api/v1/findings/{finding_id}"): None,
+        ("PATCH", "/api/v1/findings/{finding_id}"): {"status": "open"},
+        ("GET", "/api/v1/reports"): None,
+        ("POST", "/api/v1/reports"): {"scan_id": "s1"},
+        ("GET", "/api/v1/reports/{report_id}"): None,
+        ("GET", "/api/v1/reports/{report_id}/download"): None,
+        ("DELETE", "/api/v1/reports/{report_id}"): None,
+        ("GET", "/api/v1/notifications"): None,
+        ("PATCH", "/api/v1/notifications/{notification_id}"): {"read": True},
+        ("POST", "/api/v1/notifications/read-all"): None,
+        ("DELETE", "/api/v1/notifications"): None,
+        ("GET", "/api/v1/assistant/status"): None,
+        ("GET", "/api/v1/assistant/messages"): None,
+        ("POST", "/api/v1/assistant/messages"): {"finding_id": "f1", "content": "Explain"},
+    }
+    for method, path in sorted(DOCUMENTED_ENDPOINTS):
+        if (method, path) == ("GET", "/api/v1/health"):
+            continue
+        sample_path = path.replace("{session_id}", "s1").replace("{project_id}", "p1").replace("{scan_id}", "sc1").replace("{finding_id}", "f1").replace("{report_id}", "r1").replace("{notification_id}", "n1")
+        body = valid_bodies.get((method, path))
+        response = client.request(method, sample_path, json=body)
+        assert response.status_code == 501, (method, path, response.status_code, response.text)
+        assert response.json()["error"]["code"] == "NOT_IMPLEMENTED"
+        assert response.headers.get("X-Request-ID")
+
+
+def test_unknown_request_fields_rejected() -> None:
+    client = _client()
+    cases = [
+        ("POST", "/api/v1/auth/register", {"name": "A", "email": "a@example.com", "password": "long-enough-password", "accept_terms": True, "extra": "x"}),
+        ("POST", "/api/v1/auth/login", {"email": "a@example.com", "password": "long-enough-password", "extra": "x"}),
+        ("PATCH", "/api/v1/me", {"name": "A", "extra": "x"}),
+        ("POST", "/api/v1/projects", {"name": "P", "domain": "example.com", "extra": "x"}),
+        ("POST", "/api/v1/scans", {"project_id": "p1", "path": "/", "authorized": True, "extra": "x"}),
+        ("POST", "/api/v1/assistant/messages", {"finding_id": "f1", "content": "hi", "extra": "x"}),
+    ]
+    for method, path, body in cases:
+        r = client.request(method, path, json=body)
+        assert r.status_code == 422, (method, path, r.text)
+        assert r.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_bad_host_uses_same_error_format() -> None:
+    client = TestClient(create_app(), base_url="http://evil.example")
+    response = client.get("/api/v1/health", headers={"host": "evil.example"})
+    assert response.status_code == 400
+    body = response.json()
+    assert body["error"]["code"] == "INVALID_HOST"
+    assert body["error"]["message"]
+    assert body["error"]["request_id"]
+    assert isinstance(body["error"]["fields"], dict)
+    assert response.headers.get("X-Request-ID") == body["error"]["request_id"]

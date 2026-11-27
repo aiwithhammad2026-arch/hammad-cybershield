@@ -1,0 +1,41 @@
+from pydantic import Field
+
+from app.schemas.common import StrictModel
+
+
+class MeResponse(StrictModel):
+    id: str
+    email: str
+    name: str
+    theme: str
+    notify_scan: bool
+    notify_findings: bool
+
+
+class MeUpdateRequest(StrictModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    theme: str | None = Field(default=None, pattern="^(dark|light|system)$")
+    notify_scan: bool | None = None
+    notify_findings: bool | None = None
+
+
+class DeleteMeRequest(StrictModel):
+    password: str = Field(min_length=12, max_length=128)
+
+
+class ChangePasswordRequest(StrictModel):
+    current_password: str = Field(min_length=12, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
+
+
+class SessionItem(StrictModel):
+    id: str
+    user_agent: str | None
+    created_at: str
+    last_seen_at: str
+    expires_at: str
+    current: bool = False
+
+
+class SessionListResponse(StrictModel):
+    items: list[SessionItem]
