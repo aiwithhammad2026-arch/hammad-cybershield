@@ -1,0 +1,78 @@
+# API Documentation
+
+Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's OpenAPI output becomes the exact reference after Phase 2.
+
+## Conventions
+- **Auth:** session cookie `cs_session`
+- **CSRF:** every `POST`, `PATCH`, `DELETE` by a signed-in user sends `X-CSRF-Token`; the server also checks `Origin` on every state-changing request, including sign-in and register
+- **Lists:** `?page=1&page_size=20&sort=-created_at&q=` → `{ "items": [], "total": 0, "page": 1, "page_size": 20 }`; max size 100; sort fields are allow-listed
+- **Ownership:** another user's record returns `404`
+- Unknown request fields are rejected
+
+**Error**
+```json
+{ "error": { "code": "DOMAIN_NOT_VERIFIED", "message": "Verify this domain first.", "fields": {}, "request_id": "..." } }
+```
+| Status | Codes |
+|---|---|
+| 400 | `INVALID_TARGET`, `TOKEN_INVALID` |
+| 401 | `NOT_SIGNED_IN`, `BAD_CREDENTIALS` |
+| 403 | `CSRF_FAILED`, `REGISTRATION_CLOSED`, `DOMAIN_NOT_VERIFIED` |
+| 404 | `NOT_FOUND` |
+| 409 | `SCAN_ALREADY_ACTIVE`, `PROJECT_EXISTS` |
+| 422 | `VALIDATION_ERROR` |
+| 429 | `RATE_LIMITED` (with `Retry-After`) |
+| 503 | `AI_UNAVAILABLE`, `EMAIL_NOT_CONFIGURED` |
+
+## Endpoints
+| Method and path | Body or query | Success |
+|---|---|---|
+| `GET /health` | – | 200 status |
+| `GET /auth/session` | – | 200 user or null, `csrf_token`, `registration_open`, `email_enabled` |
+| `POST /auth/register` | name, email, password, accept_terms | 201, signs in |
+| `POST /auth/login` | email, password | 200, sets cookie |
+| `POST /auth/logout` | – | 204 |
+| `POST /auth/forgot-password` | email | 202 always (503 if no email) |
+| `POST /auth/reset-password` | token, password | 204, ends all sessions |
+| `GET /me` | – | profile and preferences |
+| `PATCH /me` | name, theme, notify_scan, notify_findings | 200 |
+| `DELETE /me` | password | 204 |
+| `POST /me/password` | current_password, new_password | 204, ends other sessions |
+| `GET /me/sessions` | – | list |
+| `DELETE /me/sessions/{id}` | – | 204 |
+| `GET /dashboard/summary` | – | counts, severity, recent scans, projects, events |
+| `GET /projects` | q, verified | list |
+| `POST /projects` | name, domain | 201 with token |
+| `GET /projects/{id}` | – | project, trend |
+| `PATCH /projects/{id}` | name | 200 (domain cannot change) |
+| `DELETE /projects/{id}` | – | 204 |
+| `POST /projects/{id}/verify` | method: `dns` or `file` | 200 result |
+| `GET /scans` | project_id, status | list |
+| `POST /scans` | project_id, path, authorized: true | 202 queued |
+| `GET /scans/{id}` | – | status, checks, findings |
+| `POST /scans/{id}/cancel` | – | 202 |
+| `GET /findings` | severity, category, status, project_id | list |
+| `GET /findings/{id}` | – | detail, evidence, remediation |
+| `PATCH /findings/{id}` | status, reason | 200 |
+| `GET /reports` | project_id | list |
+| `POST /reports` | scan_id (completed) | 201 |
+| `GET /reports/{id}` | – | preview data |
+| `GET /reports/{id}/download` | – | PDF |
+| `DELETE /reports/{id}` | – | 204 |
+| `GET /notifications` | unread | list, `unread_count` |
+| `PATCH /notifications/{id}` | read | 200 |
+| `POST /notifications/read-all` | – | 204 |
+| `DELETE /notifications` | – | 204 |
+| `GET /assistant/status` | – | provider, available |
+| `GET /assistant/messages` | finding_id | list |
+| `POST /assistant/messages` | finding_id, content (max 1000) | 201 answer |
+
+## Example
+```http
+POST /api/v1/scans
+X-CSRF-Token: <token>
+Content-Type: application/json
+
+{ "project_id": "…", "path": "/", "authorized": true }
+```
+`path` starts with `/`, is at most 512 characters, and has no scheme, host, query or fragment.

@@ -1,0 +1,39 @@
+# Implementation Plan
+
+One phase at a time. Stop for approval after each.
+
+| Phase | Build | Exit check |
+|---|---|---|
+| 0 | Git repository, review documents, record open questions | You approve scope |
+| 1 | Skeleton: web, API, config, SQLite, migration, lint, tests, CI, lockfiles | Health check shows in the browser; CI green |
+| 2 | API contract: schemas for all endpoints, stubs return 501, generated types | Types build; contract matches API doc |
+| 3 | Design system, themes, layouts, router, shared components, mock API | All routes open; keyboard and both themes work |
+| 4 | Security core and auth: sessions, CSRF, headers, host check, rate limits, auth pages | Auth security tests pass |
+| 5 | Projects and verification (safe client built **first**) | SSRF tests pass |
+| 6 | Worker, checks, scanner page, history, scan detail | A real scan of your own verified site completes |
+| 7 | Findings lifecycle, vulnerabilities, dashboard | Resolve and reopen tests pass |
+| 8 | Reports and notifications | PDF escapes hostile text |
+| 9 | Settings and account deletion | Data and files are removed |
+| 10 | AI assistant (optional provider) | Works with `none`; injection tests pass |
+| 11 | Hardening, accessibility, performance, backup and restore, demo build | Release checklist complete |
+
+## Release checklist
+- [ ] All tests in [TESTING](TESTING.md) pass
+- [ ] Dependency audits reviewed
+- [ ] Backup restored successfully
+- [ ] No secrets in Git history
+- [ ] README commands verified on a clean machine
+- [ ] Terms reviewed
+
+## Smallest useful milestone
+Phases 0 to 6: sign in, verify a domain, scan it, read results.
+
+## Before Phase 6
+You need a hostname you control. A free GitHub Pages site can work with the file method (add a `.nojekyll` file so `.well-known` is published). Confirm your host's rules allow it.
+
+## Prompt for each phase
+```text
+Read SKILL.md, SECURITY.md and the documents relevant to Phase N.
+Implement Phase N only. Run all checks and show real results.
+List changed files and open questions, then stop.
+```
