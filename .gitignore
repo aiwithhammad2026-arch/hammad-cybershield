@@ -42,3 +42,8 @@ reports/
 
 # Generated
 
+
+# Test artifacts
+apps/web/test-artifacts/
+apps/web/playwright-report/
+apps/web/test-results/

@@ -1,4 +1,5 @@
-:root {
+:root,
+:root[data-theme='dark'] {
   --bg: #0b1220;
   --bg-secondary: #101a2b;
   --surface: #172337;
@@ -15,6 +16,13 @@
   --medium: #fbbf24;
   --low: #60a5fa;
   --info: #94a3b8;
+
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --sidebar-width: 248px;
+  --sidebar-collapsed-width: 72px;
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  color-scheme: dark;
 }
 
 :root[data-theme='light'] {
@@ -34,4 +42,5 @@
   --medium: #92400e;
   --low: #1d4ed8;
   --info: #475569;
+  color-scheme: light;
 }
