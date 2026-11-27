@@ -209,6 +209,19 @@ def test_scan_path_validation_and_authorized_true() -> None:
     assert r.status_code == 422
 
 
+def test_scan_path_length_limit() -> None:
+    client = _client()
+    base = {"project_id": "p1", "authorized": True}
+    path_512 = "/" + "a" * 511
+    path_513 = "/" + "a" * 512
+
+    ok = client.post("/api/v1/scans", json={**base, "path": path_512})
+    assert ok.status_code == 501
+
+    too_long = client.post("/api/v1/scans", json={**base, "path": path_513})
+    assert too_long.status_code == 422
+
+
 
 def test_every_stub_returns_501_not_implemented() -> None:
     client = _client()
