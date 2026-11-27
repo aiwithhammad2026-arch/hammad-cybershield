@@ -8,6 +8,7 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 - **Lists:** `?page=1&page_size=20&sort=-created_at&q=` → `{ "items": [], "total": 0, "page": 1, "page_size": 20 }`; max size 100; sort fields are allow-listed
 - **Ownership:** another user's record returns `404`
 - Unknown request fields are rejected
+- **Request ID:** the server generates a request ID and returns it in `X-Request-ID` and in `error.request_id`
 
 **Error**
 ```json
@@ -15,14 +16,17 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 ```
 | Status | Codes |
 |---|---|
-| 400 | `INVALID_TARGET`, `TOKEN_INVALID` |
+| 400 | `INVALID_TARGET`, `TOKEN_INVALID`, `INVALID_HOST` |
 | 401 | `NOT_SIGNED_IN`, `BAD_CREDENTIALS` |
 | 403 | `CSRF_FAILED`, `REGISTRATION_CLOSED`, `DOMAIN_NOT_VERIFIED` |
 | 404 | `NOT_FOUND` |
+| 405 | `METHOD_NOT_ALLOWED` |
 | 409 | `SCAN_ALREADY_ACTIVE`, `PROJECT_EXISTS` |
 | 422 | `VALIDATION_ERROR` |
 | 429 | `RATE_LIMITED` (with `Retry-After`) |
-| 503 | `AI_UNAVAILABLE`, `EMAIL_NOT_CONFIGURED` |
+| 500 | `INTERNAL_ERROR` |
+| 501 | `NOT_IMPLEMENTED` |
+| 503 | `AI_UNAVAILABLE`, `EMAIL_NOT_CONFIGURED`, `SERVICE_UNAVAILABLE` |
 
 ## Endpoints
 | Method and path | Body or query | Success |
