@@ -24,6 +24,7 @@ def test_placeholder_secret_keys_refused_in_production(
 
 def test_api_docs_disabled_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("APP_URL", "https://testserver")
     monkeypatch.setenv("SECRET_KEY", "a-real-long-random-secret-value-for-tests")
     monkeypatch.setenv("ALLOWED_HOSTS", "testserver,localhost,127.0.0.1")
     get_settings.cache_clear()

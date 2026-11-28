@@ -68,6 +68,7 @@ def _status_code_to_error(code: int) -> tuple[str, str]:
         403: ("FORBIDDEN", "Forbidden."),
         404: ("NOT_FOUND", "Not found."),
         405: ("METHOD_NOT_ALLOWED", "Method not allowed."),
+        413: ("REQUEST_TOO_LARGE", "Request body too large."),
         422: ("VALIDATION_ERROR", "Validation failed."),
         429: ("RATE_LIMITED", "Too many requests."),
         500: ("INTERNAL_ERROR", "Internal server error."),

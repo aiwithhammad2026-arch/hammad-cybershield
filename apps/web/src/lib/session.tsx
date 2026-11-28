@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { demoEnter, getSession, logout, type SessionResponse } from '../api/auth';
+import { setCsrfToken } from '../api/client';
 import { IS_MOCK } from '../api/env';
 
 type SessionContextValue = {
@@ -10,24 +11,41 @@ type SessionContextValue = {
   isMock: boolean;
   enterDemo: () => Promise<void>;
   signOut: () => Promise<void>;
-  refetch: () => Promise<void>;
+  refreshSession: () => Promise<SessionResponse | undefined>;
 };
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
+async function fetchSession(): Promise<SessionResponse> {
+  const session = await getSession();
+  setCsrfToken(session.csrf_token ?? '');
+  return session;
+}
+
 export function SessionProvider({ children }: { children: React.ReactNode }) {
-  const qc = useQueryClient();
-  const query = useQuery({ queryKey: ['session'], queryFn: getSession });
+  const query = useQuery({
+    queryKey: ['session'],
+    queryFn: fetchSession,
+    staleTime: 30_000,
+  });
+
+  const refreshSession = async () => {
+    const result = await query.refetch();
+    return result.data;
+  };
+
   const demoMutation = useMutation({
     mutationFn: demoEnter,
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['session'] });
+      await refreshSession();
     },
   });
+
   const logoutMutation = useMutation({
     mutationFn: logout,
-    onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['session'] });
+    onSettled: async () => {
+      setCsrfToken('');
+      await refreshSession();
     },
   });
 
@@ -41,11 +59,14 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
       await demoMutation.mutateAsync();
     },
     signOut: async () => {
-      await logoutMutation.mutateAsync();
+      try {
+        await logoutMutation.mutateAsync();
+      } catch {
+        setCsrfToken('');
+        await refreshSession();
+      }
     },
-    refetch: async () => {
-      await query.refetch();
-    },
+    refreshSession,
   };
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -4,11 +4,12 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 
 ## Conventions
 - **Auth:** session cookie `cs_session`
-- **CSRF:** every `POST`, `PATCH`, `DELETE` by a signed-in user sends `X-CSRF-Token`; the server also checks `Origin` on every state-changing request, including sign-in and register
+- **CSRF/Origin:** every state-changing request checks `Origin` against `APP_URL` and rejects a missing Origin. Signed-in `POST`, `PATCH`, `DELETE` requests also send `X-CSRF-Token`. Signed-out state-changing requests require a JSON content type (empty body allowed). Do not trust `X-Forwarded-*` headers.
 - **Lists:** `?page=1&page_size=20&sort=-created_at&q=` → `{ "items": [], "total": 0, "page": 1, "page_size": 20 }`; max size 100; sort fields are allow-listed
 - **Ownership:** another user's record returns `404`
 - Unknown request fields are rejected
-- **Request ID:** the server generates a request ID and returns it in `X-Request-ID` and in `error.request_id`
+- **Body limit:** JSON/request bodies are limited to 64 KB of actual bytes; oversized bodies return 413 `REQUEST_TOO_LARGE`
+- **Request ID:** the server generates a request ID and returns it in `X-Request-ID` and in `error.request_id`, including error responses
 
 **Error**
 ```json
@@ -21,7 +22,8 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | 403 | `CSRF_FAILED`, `REGISTRATION_CLOSED`, `DOMAIN_NOT_VERIFIED` |
 | 404 | `NOT_FOUND` |
 | 405 | `METHOD_NOT_ALLOWED` |
-| 409 | `SCAN_ALREADY_ACTIVE`, `PROJECT_EXISTS` |
+| 413 | `REQUEST_TOO_LARGE` |
+| 409 | `SCAN_ALREADY_ACTIVE`, `ACCOUNT_EXISTS` |
 | 422 | `VALIDATION_ERROR` |
 | 429 | `RATE_LIMITED` (with `Retry-After`) |
 | 500 | `INTERNAL_ERROR` |
@@ -36,12 +38,12 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | `POST /auth/register` | name, email, password, accept_terms | 201, signs in |
 | `POST /auth/login` | email, password | 200, sets cookie |
 | `POST /auth/logout` | – | 204 |
-| `POST /auth/forgot-password` | email | 202 always (503 if no email) |
+| `POST /auth/forgot-password` | email | 503 `EMAIL_NOT_CONFIGURED` for every address when email is not configured; otherwise 202 for every address (no account-existence leak) |
 | `POST /auth/reset-password` | token, password | 204, ends all sessions |
 | `GET /me` | – | profile and preferences |
 | `PATCH /me` | name, theme, notify_scan, notify_findings | 200 |
 | `DELETE /me` | password | 204 |
-| `POST /me/password` | current_password, new_password | 204, ends other sessions |
+| `POST /me/password` | current_password, new_password | 204, ends other sessions; wrong current password rate-limited (5/15 min per user) |
 | `GET /me/sessions` | – | list |
 | `DELETE /me/sessions/{id}` | – | 204 |
 | `GET /dashboard/summary` | – | counts, severity, recent scans, projects, events |
@@ -80,3 +82,11 @@ Content-Type: application/json
 { "project_id": "…", "path": "/", "authorized": true }
 ```
 `path` starts with `/`, is at most 512 characters, and has no scheme, host, query or fragment.
+
+## Local password reset
+
+When `EMAIL_ENABLED=false`, `POST /auth/forgot-password` returns 503 `EMAIL_NOT_CONFIGURED` for every address. A trusted local operator can create a one-time reset link (token hashed in DB, single use, 30 minutes):
+
+```powershell
+uv run python -m app.cli reset-link --email you@example.com
+```
