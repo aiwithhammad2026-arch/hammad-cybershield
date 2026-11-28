@@ -56,6 +56,8 @@ async def hit_rate_limit(
     )
     result = await db.execute(stmt, {"key": key, "window_start": window})
     count = int(result.scalar_one())
+    if count == 1:
+        await cleanup_rate_limits(db)
     retry_after = _retry_after(current, window_seconds)
     remaining = max(0, limit - count)
     return RateLimitResult(

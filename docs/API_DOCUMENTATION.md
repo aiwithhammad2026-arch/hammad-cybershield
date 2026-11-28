@@ -23,7 +23,7 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | 404 | `NOT_FOUND` |
 | 405 | `METHOD_NOT_ALLOWED` |
 | 413 | `REQUEST_TOO_LARGE` |
-| 409 | `SCAN_ALREADY_ACTIVE`, `PROJECT_EXISTS` |
+| 409 | `SCAN_ALREADY_ACTIVE`, `ACCOUNT_EXISTS` |
 | 422 | `VALIDATION_ERROR` |
 | 429 | `RATE_LIMITED` (with `Retry-After`) |
 | 500 | `INTERNAL_ERROR` |
@@ -43,7 +43,7 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | `GET /me` | – | profile and preferences |
 | `PATCH /me` | name, theme, notify_scan, notify_findings | 200 |
 | `DELETE /me` | password | 204 |
-| `POST /me/password` | current_password, new_password | 204, ends other sessions |
+| `POST /me/password` | current_password, new_password | 204, ends other sessions; wrong current password rate-limited (5/15 min per user) |
 | `GET /me/sessions` | – | list |
 | `DELETE /me/sessions/{id}` | – | 204 |
 | `GET /dashboard/summary` | – | counts, severity, recent scans, projects, events |

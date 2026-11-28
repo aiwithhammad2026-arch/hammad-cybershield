@@ -178,7 +178,9 @@ class OriginCSRFMiddleware(BaseHTTPMiddleware):
 
         if session_row and session_row.user_id:
             csrf_token = request.headers.get(CSRF_HEADER, "")
-            if not csrf_token or csrf_token != session_row.csrf_token:
+            import secrets
+
+            if not csrf_token or not secrets.compare_digest(csrf_token, session_row.csrf_token):
                 response = error_response(
                     status_code=403,
                     code="CSRF_FAILED",
@@ -212,6 +214,8 @@ class OriginCSRFMiddleware(BaseHTTPMiddleware):
 
 async def _load_session_for_request(request: Request):  # type: ignore[no-untyped-def]
     # Lazy import to avoid circular deps during app import.
+    from datetime import UTC, datetime, timedelta
+
     from sqlalchemy import select
     from sqlalchemy.orm import selectinload
 
@@ -229,7 +233,22 @@ async def _load_session_for_request(request: Request):  # type: ignore[no-untype
             .options(selectinload(SessionModel.user))
             .where(SessionModel.token_hash == token_hash)
         )
-        return result.scalar_one_or_none()
+        session_row = result.scalar_one_or_none()
+        if session_row is None:
+            return None
+        now = datetime.now(UTC)
+        try:
+            expires_at = datetime.fromisoformat(session_row.expires_at.replace("Z", "+00:00"))
+            last_seen_at = datetime.fromisoformat(session_row.last_seen_at.replace("Z", "+00:00"))
+        except ValueError:
+            await db.delete(session_row)
+            await db.commit()
+            return None
+        if expires_at <= now or last_seen_at + timedelta(hours=24) <= now:
+            await db.delete(session_row)
+            await db.commit()
+            return None
+        return session_row
 
 
 @asynccontextmanager

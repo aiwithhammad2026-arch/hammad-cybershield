@@ -59,6 +59,7 @@ async def delete_me(body: DeleteMeRequest, request: Request) -> Response:
         401: {"model": ErrorResponse},
         403: {"model": ErrorResponse},
         422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
     },
 )
 async def change_password_endpoint(

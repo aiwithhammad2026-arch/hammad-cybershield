@@ -3,9 +3,12 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.security import hash_token
@@ -16,13 +19,14 @@ from app.db.session import get_session_local
 
 def _register(
     client: TestClient, email: str = "a@example.com", password: str = "long-enough-password-1"
-) -> dict:
+) -> dict[str, Any]:
     r = client.post(
         "/api/v1/auth/register",
         json={"name": "Alice", "email": email, "password": password, "accept_terms": True},
     )
     assert r.status_code == 201, r.text
-    return r.json()
+    data: dict[str, Any] = r.json()
+    return data
 
 
 def _login(client: TestClient, email: str, password: str) -> TestClient:
@@ -34,21 +38,23 @@ def _login(client: TestClient, email: str, password: str) -> TestClient:
 def _csrf(client: TestClient) -> str:
     r = client.get("/api/v1/auth/session")
     assert r.status_code == 200
-    return r.json()["csrf_token"]
+    token = r.json()["csrf_token"]
+    assert isinstance(token, str)
+    return token
 
 
 def _auth_headers(client: TestClient) -> dict[str, str]:
     return {"X-CSRF-Token": _csrf(client), "Origin": "http://testserver"}
 
 
-async def _db_rows(model):
+async def _db_rows[T](model: type[T]) -> list[T]:
     session_local = get_session_local()
     async with session_local() as db:
-        res = await db.execute(__import__("sqlalchemy").select(model))
+        res = await db.execute(select(model))
         return list(res.scalars().all())
 
 
-def db_rows(model):
+def db_rows[T](model: type[T]) -> list[T]:
     return asyncio.run(_db_rows(model))
 
 
@@ -173,7 +179,7 @@ def test_signed_out_state_changing_requires_json_content_type(client: TestClient
     # send form data (not json) - should be rejected
     r = client.post(
         "/api/v1/auth/login",
-        data="email=a@example.com&password=long-enough-password-1",
+        content="email=a@example.com&password=long-enough-password-1",
         headers={
             "Origin": "http://testserver",
             "Content-Type": "application/x-www-form-urlencoded",
@@ -205,10 +211,11 @@ def test_session_expiry_and_revocation(client: TestClient) -> None:
     assert len(sessions) == 1
     s = sessions[0]
 
-    async def _expire():
+    async def _expire() -> None:
         session_local = get_session_local()
         async with session_local() as db:
             row = await db.get(SessionModel, s.id)
+            assert row is not None
             row.expires_at = (
                 (datetime.now(UTC) - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
             )
@@ -235,12 +242,18 @@ def test_reset_token_single_use_and_expiry(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("EMAIL_ENABLED", "true")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_FROM", "noreply@example.test")
+    monkeypatch.setenv("SMTP_USER", "user")
+    monkeypatch.setenv("SMTP_PASSWORD", "pass")
     get_settings.cache_clear()
     _register(client, "reset@example.com", "long-enough-password-1")
     client.cookies.clear()
 
     # request reset
-    r = client.post("/api/v1/auth/forgot-password", json={"email": "reset@example.com"})
+    with patch("smtplib.SMTP"):
+        r = client.post("/api/v1/auth/forgot-password", json={"email": "reset@example.com"})
     assert r.status_code == 202
 
     resets = db_rows(PasswordReset)
@@ -251,12 +264,11 @@ def test_reset_token_single_use_and_expiry(
 
     raw = generate_token(32)
 
-    async def _set_token():
+    async def _set_token() -> None:
         session_local = get_session_local()
         async with session_local() as db:
-            row = (
-                (await db.execute(__import__("sqlalchemy").select(PasswordReset))).scalars().first()
-            )
+            row = (await db.execute(select(PasswordReset))).scalars().first()
+            assert row is not None
             row.token_hash = hash_token(raw)
             row.expires_at = (
                 (datetime.now(UTC) + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")
@@ -281,10 +293,11 @@ def test_reset_token_single_use_and_expiry(
     # expired
     raw2 = generate_token(32)
 
-    async def _add_expired():
+    async def _add_expired() -> None:
         session_local = get_session_local()
         async with session_local() as db:
-            user = (await db.execute(__import__("sqlalchemy").select(User))).scalars().first()
+            user = (await db.execute(select(User))).scalars().first()
+            assert user is not None
             db.add(
                 PasswordReset(
                     user_id=user.id,
@@ -316,11 +329,17 @@ def test_forgot_password_contract(client: TestClient, monkeypatch: pytest.Monkey
 
     # email enabled -> 202 for any address
     monkeypatch.setenv("EMAIL_ENABLED", "true")
+    monkeypatch.setenv("SMTP_HOST", "smtp.example.test")
+    monkeypatch.setenv("SMTP_PORT", "587")
+    monkeypatch.setenv("SMTP_FROM", "noreply@example.test")
+    monkeypatch.setenv("SMTP_USER", "user")
+    monkeypatch.setenv("SMTP_PASSWORD", "pass")
     get_settings.cache_clear()
-    r = client.post("/api/v1/auth/forgot-password", json={"email": "any@example.com"})
-    assert r.status_code == 202
-    r = client.post("/api/v1/auth/forgot-password", json={"email": "nobody@example.com"})
-    assert r.status_code == 202
+    with patch("smtplib.SMTP"):
+        r = client.post("/api/v1/auth/forgot-password", json={"email": "any@example.com"})
+        assert r.status_code == 202
+        r = client.post("/api/v1/auth/forgot-password", json={"email": "nobody@example.com"})
+        assert r.status_code == 202
 
 
 def test_common_password_rejected(client: TestClient) -> None:
@@ -330,7 +349,7 @@ def test_common_password_rejected(client: TestClient) -> None:
         json={
             "name": "A",
             "email": "a@example.com",
-            "password": "password123456",
+            "password": "qwertyuiop123",
             "accept_terms": True,
         },
     )

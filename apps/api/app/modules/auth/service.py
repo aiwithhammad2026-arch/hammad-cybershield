@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import smtplib
+import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
@@ -28,6 +30,8 @@ from app.core.security import (
 from app.db.models import Session as SessionModel
 from app.db.models import User
 from app.modules.auth import repository
+
+logger = logging.getLogger(__name__)
 
 IDLE_TTL = timedelta(hours=24)
 ABSOLUTE_TTL = timedelta(days=7)
@@ -172,7 +176,7 @@ async def register_user(
                 db, user_id=None, action="register_duplicate", target=email.lower(), ip=ip
             )
             await db.commit()
-            raise AuthError(409, "PROJECT_EXISTS", "Unable to create account.")
+            raise AuthError(409, "ACCOUNT_EXISTS", "Unable to create account.")
 
         password_hash = await hash_password(password)
         user = await repository.create_user(
@@ -280,7 +284,7 @@ async def logout_user(db: AsyncSession, *, request: Request) -> None:
 
 async def request_password_reset(
     db: AsyncSession, *, request: Request, settings: Settings, email: str
-) -> str | None:
+) -> tuple[str, str] | None:
     ip = _client_ip(request)
     limit = await hit_rate_limit(
         db, key=f"reset:ip:{ip}", limit=RESET_LIMIT, window_seconds=RESET_WINDOW
@@ -307,16 +311,17 @@ async def request_password_reset(
         await repository.create_audit_log(
             db, user_id=user.id, action="password_reset_requested", target=user.email, ip=ip
         )
-    else:
-        await repository.create_audit_log(
-            db,
-            user_id=None,
-            action="password_reset_requested",
-            target=email.strip().lower(),
-            ip=ip,
-        )
+        await db.commit()
+        return raw_token, user.email
+    await repository.create_audit_log(
+        db,
+        user_id=None,
+        action="password_reset_requested",
+        target=email.strip().lower(),
+        ip=ip,
+    )
     await db.commit()
-    return raw_token if user is not None else None
+    return None
 
 
 def build_reset_link(settings: Settings, token: str) -> str:
@@ -353,6 +358,7 @@ async def send_reset_email(settings: Settings, *, email: str, reset_link: str) -
     if not settings.email_enabled:
         return
     if not settings.smtp_host or not (settings.smtp_from or settings.smtp_user):
+        logger.warning("Password reset email not sent: SMTP is not fully configured")
         return
 
     def _send() -> None:
@@ -365,17 +371,17 @@ async def send_reset_email(settings: Settings, *, email: str, reset_link: str) -
             f"Reset link (valid for 30 minutes, single use): {reset_link}\n\n"
             "If you did not request this, you can ignore this message."
         )
+        context = ssl.create_default_context()
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
-            smtp.starttls()
+            smtp.starttls(context=context)
             if settings.smtp_user:
                 smtp.login(settings.smtp_user, settings.smtp_password)
             smtp.send_message(msg)
 
     try:
         await asyncio.to_thread(_send)
-    except Exception:
-        # Never log reset links or tokens.
-        return
+    except Exception as exc:
+        logger.warning("Password reset email failed to send: %s", type(exc).__name__)
 
 
 async def reset_password(db: AsyncSession, *, request: Request, token: str, password: str) -> None:
@@ -392,9 +398,17 @@ async def reset_password(db: AsyncSession, *, request: Request, token: str, pass
     if user is None:
         raise AuthError(400, "TOKEN_INVALID", "Reset token is invalid or expired.")
 
-    user.password_hash = await hash_password(password)
-    await repository.mark_password_reset_used(db, reset.id, _iso(now))
+    new_password_hash = await hash_password(password)
+    claimed = await repository.claim_password_reset(db, reset_id=reset.id, now_iso=_iso(now))
+    if not claimed:
+        await db.rollback()
+        raise AuthError(400, "TOKEN_INVALID", "Reset token is invalid or expired.")
+
+    user.password_hash = new_password_hash
     await repository.delete_sessions_for_user(db, user.id)
+    await repository.invalidate_unused_password_resets_for_user(
+        db, user_id=user.id, now_iso=_iso(now), exclude_reset_id=reset.id
+    )
     await repository.create_audit_log(
         db,
         user_id=user.id,
@@ -412,11 +426,35 @@ async def require_current_session(db: AsyncSession, request: Request) -> Session
     return session
 
 
+PWCHANGE_LIMIT = 5
+PWCHANGE_WINDOW = 15 * 60
+
+
 async def change_password(
     db: AsyncSession, *, request: Request, current_password: str, new_password: str
 ) -> None:
     session = await require_current_session(db, request)
     user = session.user
+
+    rl = await hit_rate_limit(
+        db,
+        key=f"pwchange:user:{user.id}",
+        limit=PWCHANGE_LIMIT,
+        window_seconds=PWCHANGE_WINDOW,
+    )
+    if not rl.allowed:
+        await repository.create_audit_log(
+            db,
+            user_id=user.id,
+            action="password_change_rate_limited",
+            target=user.email,
+            ip=_client_ip(request),
+        )
+        await db.commit()
+        raise AuthError(
+            429, "RATE_LIMITED", "Too many requests. Try again later.", retry_after=rl.retry_after
+        )
+
     ok, _ = await verify_password(user.password_hash, current_password)
     if not ok:
         await repository.create_audit_log(
@@ -435,8 +473,12 @@ async def change_password(
 
     user.password_hash = await hash_password(new_password)
     await repository.delete_other_sessions_for_user(db, user.id, session.id)
+    await repository.invalidate_unused_password_resets_for_user(
+        db, user_id=user.id, now_iso=_iso(_utc_now())
+    )
     # Rotate CSRF token for current session.
     session.csrf_token = generate_token(32)
+    await clear_rate_limit(db, key=f"pwchange:user:{user.id}")
     await repository.create_audit_log(
         db,
         user_id=user.id,

@@ -152,4 +152,10 @@ def get_settings() -> Settings:
         if app_host not in {"localhost", "127.0.0.1", "::1"}:
             msg = "APP_URL must use https in production off localhost"
             raise RuntimeError(msg)
+    smtp_ok = settings.smtp_host.strip() and (
+        settings.smtp_from.strip() or settings.smtp_user.strip()
+    )
+    if settings.email_enabled and not smtp_ok:
+        msg = "EMAIL_ENABLED=true requires SMTP_HOST and SMTP_FROM or SMTP_USER"
+        raise RuntimeError(msg)
     return settings

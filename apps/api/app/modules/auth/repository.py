@@ -129,6 +129,32 @@ async def mark_password_reset_used(db: AsyncSession, reset_id: str, used_at: str
     )
 
 
+async def claim_password_reset(db: AsyncSession, *, reset_id: str, now_iso: str) -> bool:
+    result = await db.execute(
+        update(PasswordReset)
+        .where(
+            PasswordReset.id == reset_id,
+            PasswordReset.used_at.is_(None),
+            PasswordReset.expires_at > now_iso,
+        )
+        .values(used_at=now_iso)
+    )
+    rowcount = getattr(result, "rowcount", 0) or 0
+    return rowcount > 0
+
+
+async def invalidate_unused_password_resets_for_user(
+    db: AsyncSession, *, user_id: str, now_iso: str, exclude_reset_id: str | None = None
+) -> None:
+    stmt = update(PasswordReset).where(
+        PasswordReset.user_id == user_id,
+        PasswordReset.used_at.is_(None),
+    )
+    if exclude_reset_id is not None:
+        stmt = stmt.where(PasswordReset.id != exclude_reset_id)
+    await db.execute(stmt.values(used_at=now_iso))
+
+
 async def create_audit_log(
     db: AsyncSession,
     *,

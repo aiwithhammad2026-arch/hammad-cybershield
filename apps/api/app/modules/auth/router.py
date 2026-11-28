@@ -171,7 +171,7 @@ async def forgot_password(
             request_id=get_request_id(request),
         )
     try:
-        raw_token = await service.request_password_reset(
+        reset = await service.request_password_reset(
             db, request=request, settings=settings, email=body.email
         )
     except AuthError as exc:
@@ -184,10 +184,11 @@ async def forgot_password(
         if exc.retry_after is not None:
             resp.headers["Retry-After"] = str(exc.retry_after)
         return resp
-    if raw_token is not None:
+    if reset is not None:
+        raw_token, stored_email = reset
         reset_link = service.build_reset_link(settings, raw_token)
         background_tasks.add_task(
-            service.send_reset_email, settings, email=body.email, reset_link=reset_link
+            service.send_reset_email, settings, email=stored_email, reset_link=reset_link
         )
     return Response(status_code=202)
 

@@ -26,13 +26,29 @@ def _common_passwords() -> set[str]:
     return passwords
 
 
+def _is_repeated_character(password: str) -> bool:
+    return len(password) > 0 and len(set(password.lower())) == 1
+
+
+def _is_repeated_substring(password: str) -> bool:
+    value = password.lower()
+    n = len(value)
+    for size in range(1, n // 2 + 1):
+        if n % size == 0 and value[:size] * (n // size) == value:
+            return True
+    return False
+
+
 def validate_password(password: str) -> list[str]:
     errors: list[str] = []
     if len(password) < 12:
         errors.append("Password must be at least 12 characters.")
     if len(password) > 128:
         errors.append("Password must be at most 128 characters.")
-    if password.lower() in _common_passwords():
+    lowered = password.lower()
+    if _is_repeated_character(lowered) or _is_repeated_substring(lowered):
+        errors.append("Password is too common.")
+    elif lowered in _common_passwords():
         errors.append("Password is too common.")
     return errors
 
