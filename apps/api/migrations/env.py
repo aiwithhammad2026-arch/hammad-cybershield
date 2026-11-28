@@ -12,7 +12,7 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 settings = get_settings()
-database_url = settings.database_url.replace("sqlite+aiosqlite:///", "sqlite+pysqlite:///")
+database_url = settings.resolved_database_url.replace("sqlite+aiosqlite:///", "sqlite+pysqlite:///")
 if database_url.startswith("sqlite+pysqlite:///"):
     db_file = database_url.replace("sqlite+pysqlite:///", "", 1)
     Path(db_file).parent.mkdir(parents=True, exist_ok=True)

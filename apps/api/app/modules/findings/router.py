@@ -49,7 +49,5 @@ async def get_finding(finding_id: str, request: Request) -> Response:
     response_model=FindingResponse,
     responses={501: {"model": ErrorResponse}},
 )
-async def update_finding(
-    finding_id: str, body: FindingUpdateRequest, request: Request
-) -> Response:
+async def update_finding(finding_id: str, body: FindingUpdateRequest, request: Request) -> Response:
     return not_implemented_response(request)

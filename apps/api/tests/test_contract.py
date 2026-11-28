@@ -49,9 +49,23 @@ DOCUMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("POST", "/api/v1/assistant/messages"),
 }
 
+IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
+    ("GET", "/api/v1/health"),
+    ("GET", "/api/v1/auth/session"),
+    ("POST", "/api/v1/auth/register"),
+    ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/logout"),
+    ("POST", "/api/v1/auth/forgot-password"),
+    ("POST", "/api/v1/auth/reset-password"),
+    ("GET", "/api/v1/me"),
+    ("POST", "/api/v1/me/password"),
+    ("GET", "/api/v1/me/sessions"),
+    ("DELETE", "/api/v1/me/sessions/{session_id}"),
+}
+
 
 def _client() -> TestClient:
-    return TestClient(create_app())
+    return TestClient(create_app(), headers={"Origin": "http://testserver"})
 
 
 def _openapi_paths() -> set[tuple[str, str]]:
@@ -73,8 +87,6 @@ def test_documented_endpoints_exist_and_no_extra_api_routes() -> None:
 def test_stub_endpoints_return_not_implemented_with_error_format() -> None:
     client = _client()
     samples: list[tuple[str, str, dict[str, Any] | None]] = [
-        ("GET", "/api/v1/auth/session", None),
-        ("POST", "/api/v1/auth/login", {"email": "a@example.com", "password": "long-enough-password"}),
         ("GET", "/api/v1/projects", None),
         ("POST", "/api/v1/scans", {"project_id": "p", "path": "/", "authorized": True}),
         ("GET", "/api/v1/reports/123/download", None),
@@ -141,7 +153,9 @@ def test_404_405_500_use_error_format() -> None:
     async def boom() -> dict[str, str]:
         raise RuntimeError("secret-db-password")
 
-    boom_client = TestClient(boom_app, raise_server_exceptions=False)
+    boom_client = TestClient(
+        boom_app, raise_server_exceptions=False, headers={"Origin": "http://testserver"}
+    )
     response_500 = boom_client.get("/api/v1/boom")
     assert response_500.status_code == 500
     payload = response_500.json()
@@ -162,13 +176,27 @@ def test_documented_limits_and_validation_rules() -> None:
     client = _client()
 
     # password length 12-128
-    r = client.post("/api/v1/auth/register", json={"name": "A", "email": "a@example.com", "password": "short", "accept_terms": True})
+    r = client.post(
+        "/api/v1/auth/register",
+        json={"name": "A", "email": "a@example.com", "password": "short", "accept_terms": True},
+    )
     assert r.status_code == 422
-    r = client.post("/api/v1/auth/register", json={"name": "A", "email": "a@example.com", "password": "x" * 129, "accept_terms": True})
+    r = client.post(
+        "/api/v1/auth/register",
+        json={"name": "A", "email": "a@example.com", "password": "x" * 129, "accept_terms": True},
+    )
     assert r.status_code == 422
 
     # accept_terms must be true
-    r = client.post("/api/v1/auth/register", json={"name": "A", "email": "a@example.com", "password": "long-enough-password", "accept_terms": False})
+    r = client.post(
+        "/api/v1/auth/register",
+        json={
+            "name": "A",
+            "email": "a@example.com",
+            "password": "long-enough-password",
+            "accept_terms": False,
+        },
+    )
     assert r.status_code == 422
 
     # page_size max 100
@@ -222,22 +250,11 @@ def test_scan_path_length_limit() -> None:
     assert too_long.status_code == 422
 
 
-
 def test_every_stub_returns_501_not_implemented() -> None:
     client = _client()
     valid_bodies: dict[tuple[str, str], dict[str, Any] | None] = {
-        ("GET", "/api/v1/auth/session"): None,
-        ("POST", "/api/v1/auth/register"): {"name": "A", "email": "a@example.com", "password": "long-enough-password", "accept_terms": True},
-        ("POST", "/api/v1/auth/login"): {"email": "a@example.com", "password": "long-enough-password"},
-        ("POST", "/api/v1/auth/logout"): None,
-        ("POST", "/api/v1/auth/forgot-password"): {"email": "a@example.com"},
-        ("POST", "/api/v1/auth/reset-password"): {"token": "tok", "password": "long-enough-password"},
-        ("GET", "/api/v1/me"): None,
         ("PATCH", "/api/v1/me"): {"name": "New"},
         ("DELETE", "/api/v1/me"): {"password": "long-enough-password"},
-        ("POST", "/api/v1/me/password"): {"current_password": "long-enough-password", "new_password": "long-enough-password"},
-        ("GET", "/api/v1/me/sessions"): None,
-        ("DELETE", "/api/v1/me/sessions/{session_id}"): None,
         ("GET", "/api/v1/dashboard/summary"): None,
         ("GET", "/api/v1/projects"): None,
         ("POST", "/api/v1/projects"): {"name": "P", "domain": "example.com"},
@@ -266,9 +283,16 @@ def test_every_stub_returns_501_not_implemented() -> None:
         ("POST", "/api/v1/assistant/messages"): {"finding_id": "f1", "content": "Explain"},
     }
     for method, path in sorted(DOCUMENTED_ENDPOINTS):
-        if (method, path) == ("GET", "/api/v1/health"):
+        if (method, path) in IMPLEMENTED_ENDPOINTS:
             continue
-        sample_path = path.replace("{session_id}", "s1").replace("{project_id}", "p1").replace("{scan_id}", "sc1").replace("{finding_id}", "f1").replace("{report_id}", "r1").replace("{notification_id}", "n1")
+        sample_path = (
+            path.replace("{session_id}", "s1")
+            .replace("{project_id}", "p1")
+            .replace("{scan_id}", "sc1")
+            .replace("{finding_id}", "f1")
+            .replace("{report_id}", "r1")
+            .replace("{notification_id}", "n1")
+        )
         body = valid_bodies.get((method, path))
         response = client.request(method, sample_path, json=body)
         assert response.status_code == 501, (method, path, response.status_code, response.text)
@@ -279,11 +303,29 @@ def test_every_stub_returns_501_not_implemented() -> None:
 def test_unknown_request_fields_rejected() -> None:
     client = _client()
     cases = [
-        ("POST", "/api/v1/auth/register", {"name": "A", "email": "a@example.com", "password": "long-enough-password", "accept_terms": True, "extra": "x"}),
-        ("POST", "/api/v1/auth/login", {"email": "a@example.com", "password": "long-enough-password", "extra": "x"}),
+        (
+            "POST",
+            "/api/v1/auth/register",
+            {
+                "name": "A",
+                "email": "a@example.com",
+                "password": "long-enough-password",
+                "accept_terms": True,
+                "extra": "x",
+            },
+        ),
+        (
+            "POST",
+            "/api/v1/auth/login",
+            {"email": "a@example.com", "password": "long-enough-password", "extra": "x"},
+        ),
         ("PATCH", "/api/v1/me", {"name": "A", "extra": "x"}),
         ("POST", "/api/v1/projects", {"name": "P", "domain": "example.com", "extra": "x"}),
-        ("POST", "/api/v1/scans", {"project_id": "p1", "path": "/", "authorized": True, "extra": "x"}),
+        (
+            "POST",
+            "/api/v1/scans",
+            {"project_id": "p1", "path": "/", "authorized": True, "extra": "x"},
+        ),
         ("POST", "/api/v1/assistant/messages", {"finding_id": "f1", "content": "hi", "extra": "x"}),
     ]
     for method, path, body in cases:

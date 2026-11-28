@@ -52,9 +52,7 @@ async def get_project(project_id: str, request: Request) -> Response:
     response_model=ProjectResponse,
     responses={501: {"model": ErrorResponse}},
 )
-async def update_project(
-    project_id: str, body: ProjectUpdateRequest, request: Request
-) -> Response:
+async def update_project(project_id: str, body: ProjectUpdateRequest, request: Request) -> Response:
     return not_implemented_response(request)
 
 
@@ -68,7 +66,5 @@ async def delete_project(project_id: str, request: Request) -> Response:
     response_model=ProjectVerifyResponse,
     responses={501: {"model": ErrorResponse}},
 )
-async def verify_project(
-    project_id: str, body: ProjectVerifyRequest, request: Request
-) -> Response:
+async def verify_project(project_id: str, body: ProjectVerifyRequest, request: Request) -> Response:
     return not_implemented_response(request)
