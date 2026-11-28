@@ -1,0 +1,264 @@
+import type { components } from '../schema';
+
+type RequestOptions = { method?: string; body?: unknown };
+type User = components['schemas']['UserPublic'];
+type SessionResponse = components['schemas']['SessionResponse'];
+
+const DEMO_USER: User = {
+  id: 'demo-user',
+  email: 'demo@example.com',
+  name: 'Demo User',
+};
+
+function hasDemoSession(): boolean {
+  try {
+    return window.localStorage.getItem('cs-demo-session') === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setDemoSession(value: boolean): void {
+  try {
+    if (value) window.localStorage.setItem('cs-demo-session', '1');
+    else window.localStorage.removeItem('cs-demo-session');
+  } catch {
+    // ignore
+  }
+}
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function sessionResponse(): SessionResponse {
+  const signedIn = hasDemoSession();
+  return {
+    user: signedIn ? DEMO_USER : null,
+    csrf_token: 'demo-csrf-token',
+    registration_open: false,
+    email_enabled: false,
+  };
+}
+
+function notImplemented(): never {
+  throw new Error('Mock endpoint not implemented');
+}
+
+export async function mockApi<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const method = (options.method ?? 'GET').toUpperCase();
+
+  if (path === '/api/v1/auth/session' && method === 'GET') return sessionResponse() as T;
+  if (path === '/api/v1/auth/demo-enter' && method === 'POST') {
+    setDemoSession(true);
+    return { user: DEMO_USER } as T;
+  }
+  if (path === '/api/v1/auth/logout' && method === 'POST') {
+    setDemoSession(false);
+    return undefined as T;
+  }
+
+  // Demo mode: do not collect/store passwords; auth actions are not real.
+  if (path.startsWith('/api/v1/auth/') && ['POST'].includes(method)) {
+    return { error: { code: 'NOT_IMPLEMENTED', message: 'Demo mode: this action is not available.' } } as T;
+  }
+
+  if (path === '/api/v1/health' && method === 'GET') return { status: 'ok' } as T;
+
+  if (path === '/api/v1/me' && method === 'GET') {
+    return {
+      id: DEMO_USER.id,
+      email: DEMO_USER.email,
+      name: DEMO_USER.name,
+      theme: 'dark',
+      notify_scan: true,
+      notify_findings: true,
+    } as T;
+  }
+  if (path === '/api/v1/me/sessions' && method === 'GET') {
+    return {
+      items: [
+        {
+          id: 'sess-demo',
+          user_agent: 'Demo browser session',
+          created_at: nowIso(),
+          last_seen_at: nowIso(),
+          expires_at: nowIso(),
+          current: true,
+        },
+      ],
+    } as T;
+  }
+
+  if (path === '/api/v1/dashboard/summary' && method === 'GET') {
+    return {
+      totals: { projects: 1, scans: 1, findings: 2, resolved: 0 },
+      open_critical: 0,
+      open_high: 1,
+      resolved: 0,
+      severity: { critical: 0, high: 1, medium: 1, low: 0, info: 0 },
+      recent_scans: [{ id: 'scan-1', domain: 'example.com', status: 'completed', created_at: nowIso() }],
+      projects: [{ id: 'proj-1', name: 'Example Site', domain: 'example.com', verified: true }],
+      events: [{ id: 'evt-1', type: 'scan_completed', message: 'Demo scan completed for example.com', created_at: nowIso() }],
+    } as T;
+  }
+
+  if (path.startsWith('/api/v1/projects') && method === 'GET' && !path.match(/\/projects\/[^/]+/)) {
+    return {
+      items: [
+        {
+          id: 'proj-1',
+          name: 'Example Site',
+          domain: 'example.com',
+          verification_token: 'cybershield-verify-demo',
+          verified_at: nowIso(),
+          created_at: nowIso(),
+          last_scan_at: nowIso(),
+          risk: 'medium',
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    } as T;
+  }
+  if (path.match(/^\/api\/v1\/projects\/[^/]+$/) && method === 'GET') {
+    return {
+      project: {
+        id: 'proj-1',
+        name: 'Example Site',
+        domain: 'example.com',
+        verification_token: 'cybershield-verify-demo',
+        verified_at: nowIso(),
+        created_at: nowIso(),
+        last_scan_at: nowIso(),
+        risk: 'medium',
+      },
+      trend: [{ date: nowIso().slice(0, 10), open: 2, resolved: 0 }],
+    } as T;
+  }
+
+  if (path.startsWith('/api/v1/scans') && method === 'GET' && !path.match(/\/scans\/[^/]+/)) {
+    return {
+      items: [
+        {
+          id: 'scan-1',
+          project_id: 'proj-1',
+          path: '/',
+          status: 'completed',
+          progress: 100,
+          cancel_requested: false,
+          authorized_at: nowIso(),
+          error_code: null,
+          created_at: nowIso(),
+          started_at: nowIso(),
+          finished_at: nowIso(),
+          heartbeat_at: nowIso(),
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
+    } as T;
+  }
+  if (path.match(/^\/api\/v1\/scans\/[^/]+$/) && method === 'GET') {
+    return {
+      id: 'scan-1',
+      project_id: 'proj-1',
+      path: '/',
+      status: 'completed',
+      progress: 100,
+      cancel_requested: false,
+      authorized_at: nowIso(),
+      error_code: null,
+      created_at: nowIso(),
+      started_at: nowIso(),
+      finished_at: nowIso(),
+      heartbeat_at: nowIso(),
+      checks: [
+        { check_id: 'HDR-001', outcome: 'failed' },
+        { check_id: 'HDR-004', outcome: 'passed' },
+      ],
+      findings: [{ id: 'finding-1', severity: 'medium', check_id: 'HDR-001' }],
+    } as T;
+  }
+
+  if (path.startsWith('/api/v1/findings') && method === 'GET' && !path.match(/\/findings\/[^/]+/)) {
+    return {
+      items: [
+        {
+          id: 'finding-1',
+          project_id: 'proj-1',
+          check_id: 'HDR-001',
+          endpoint: 'https://example.com/',
+          subject: '',
+          category: 'headers',
+          severity: 'medium',
+          confidence: 'high',
+          status: 'open',
+          status_reason: null,
+          first_seen_at: nowIso(),
+          last_seen_at: nowIso(),
+        },
+        {
+          id: 'finding-2',
+          project_id: 'proj-1',
+          check_id: 'TLS-002',
+          endpoint: 'https://example.com/',
+          subject: '',
+          category: 'tls',
+          severity: 'high',
+          confidence: 'high',
+          status: 'open',
+          status_reason: null,
+          first_seen_at: nowIso(),
+          last_seen_at: nowIso(),
+        },
+      ],
+      total: 2,
+      page: 1,
+      page_size: 20,
+    } as T;
+  }
+  if (path.match(/^\/api\/v1\/findings\/[^/]+$/) && method === 'GET') {
+    return {
+      id: 'finding-1',
+      project_id: 'proj-1',
+      check_id: 'HDR-001',
+      endpoint: 'https://example.com/',
+      subject: '',
+      category: 'headers',
+      severity: 'medium',
+      confidence: 'high',
+      status: 'open',
+      status_reason: null,
+      first_seen_at: nowIso(),
+      last_seen_at: nowIso(),
+      evidence: 'Strict-Transport-Security header not present.',
+      remediation: 'Add HSTS header on HTTPS responses.',
+      occurrences: [],
+    } as T;
+  }
+
+  if (path === '/api/v1/reports' && method === 'GET') {
+    return { items: [], total: 0, page: 1, page_size: 20 } as T;
+  }
+  if (path === '/api/v1/notifications' && method === 'GET') {
+    return {
+      items: [{ id: 'n1', type: 'scan_completed', payload: { domain: 'example.com' }, read_at: null, created_at: nowIso() }],
+      unread_count: 1,
+    } as T;
+  }
+  if (path === '/api/v1/assistant/status' && method === 'GET') {
+    return { provider: 'none', available: false } as T;
+  }
+  if (path === '/api/v1/assistant/messages' && method === 'GET') {
+    return { items: [] } as T;
+  }
+
+  if (method !== 'GET') {
+    return { demo: true, message: 'Demo mode: action not performed.' } as T;
+  }
+
+  notImplemented();
+}

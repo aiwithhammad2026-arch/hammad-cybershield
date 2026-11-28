@@ -35,10 +35,15 @@ Thumbs.db
 *.db-shm
 *.db-wal
 data/
-backups/
+/backups/
 
 # Reports
-reports/
+/reports/
 
 # Generated
 
+
+# Test artifacts
+apps/web/test-artifacts/
+apps/web/playwright-report/
+apps/web/test-results/
