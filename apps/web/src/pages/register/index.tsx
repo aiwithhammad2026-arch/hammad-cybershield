@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { PageHeader } from '../../components/ui/page-header';
 import { useSession } from '../../lib/session';
+import { SessionLoadError } from '../../components/auth/session-error';
 
 function validatePassword(password: string): string | null {
   if (password.length < 12) return 'Password must be at least 12 characters.';
@@ -15,14 +16,14 @@ function validatePassword(password: string): string | null {
 }
 
 export function RegisterPage() {
-  const { session, refreshSession } = useSession();
+  const { session, isError, refreshSession } = useSession();
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<{ password?: string; terms?: string }>({});
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const registrationOpen = session?.registration_open === true;
@@ -30,7 +31,8 @@ export function RegisterPage() {
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    const nextFieldErrors: { password?: string; terms?: string } = {};
+    setFieldErrors({});
+    const nextFieldErrors: Record<string, string> = {};
     const passwordError = validatePassword(password);
     if (passwordError) nextFieldErrors.password = passwordError;
     if (!acceptTerms) nextFieldErrors.terms = 'You must accept the terms to create an account.';
@@ -48,7 +50,11 @@ export function RegisterPage() {
           const seconds = err.retryAfter ?? 60;
           setError(`Too many attempts. Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`);
         } else if (err.status === 422) {
-          setError(err.message || 'Please check your input.');
+          if (Object.keys(err.fields).length > 0) {
+            setFieldErrors(err.fields);
+          } else {
+            setError(err.message || 'Please check your input.');
+          }
         } else if (err.status === 409 || err.status === 403) {
           setError(err.message || 'Registration is unavailable.');
         } else {
@@ -74,6 +80,8 @@ export function RegisterPage() {
             <Link to="/login">Back to sign in</Link>
           </div>
         </div>
+      ) : isError && !session ? (
+        <SessionLoadError onRetry={() => void refreshSession()} />
       ) : !registrationOpen ? (
         <div className="space-y-4">
           <p className="text-sm text-[var(--text-muted)]" role="status">
@@ -99,6 +107,7 @@ export function RegisterPage() {
             onChange={(e) => setName(e.target.value)}
             required
             disabled={isSubmitting}
+            error={fieldErrors.name}
           />
           <Input
             label="Email"
@@ -109,6 +118,7 @@ export function RegisterPage() {
             onChange={(e) => setEmail(e.target.value)}
             required
             disabled={isSubmitting}
+            error={fieldErrors.email}
           />
           <div className="space-y-1">
             <Input

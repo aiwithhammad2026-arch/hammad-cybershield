@@ -14,7 +14,8 @@ export function sanitizeReturnTo(value: unknown): string | null {
     const url = new URL(trimmed, 'https://cybershield.local');
     if (url.origin !== 'https://cybershield.local') return null;
     const path = `${url.pathname}${url.search}${url.hash}`;
-    return path.startsWith('/') ? path : null;
+    if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) return null;
+    return path;
   } catch {
     return null;
   }

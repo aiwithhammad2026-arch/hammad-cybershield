@@ -8,11 +8,12 @@ import { Input } from '../../components/ui/input';
 import { PageHeader } from '../../components/ui/page-header';
 import { sanitizeReturnTo } from '../../lib/return-to';
 import { useSession } from '../../lib/session';
+import { SessionLoadError } from '../../components/auth/session-error';
 
 const NEUTRAL_LOGIN_ERROR = 'Invalid email or password.';
 
 export function LoginPage() {
-  const { enterDemo, refreshSession } = useSession();
+  const { enterDemo, session, isError, refreshSession } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
   const from =
@@ -45,11 +46,19 @@ export function LoginPage() {
       await refreshSession();
       navigate(from, { replace: true });
     } catch (err) {
-      if (isApiError(err) && err.status === 429) {
-        const seconds = err.retryAfter ?? 60;
-        setError(`Too many attempts. Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`);
+      if (isApiError(err)) {
+        if (err.status === 429) {
+          const seconds = err.retryAfter ?? 60;
+          setError(`Too many attempts. Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`);
+        } else if (err.status === 401 && err.code === 'BAD_CREDENTIALS') {
+          setError(NEUTRAL_LOGIN_ERROR);
+        } else if (err.status >= 500) {
+          setError('Unable to sign in. Please try again later.');
+        } else {
+          setError(err.message || 'Unable to sign in. Please try again.');
+        }
       } else {
-        setError(NEUTRAL_LOGIN_ERROR);
+        setError('Unable to reach the server. Check your connection and try again.');
       }
     } finally {
       setIsSubmitting(false);
@@ -73,6 +82,8 @@ export function LoginPage() {
             {isSubmitting ? 'Entering demo...' : 'Enter demo'}
           </Button>
         </div>
+      ) : isError && !session ? (
+        <SessionLoadError onRetry={() => void refreshSession()} />
       ) : (
         <form className="space-y-4" onSubmit={(e) => void onSubmit(e)} noValidate>
           {error && (

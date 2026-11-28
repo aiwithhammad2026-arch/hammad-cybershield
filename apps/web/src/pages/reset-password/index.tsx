@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { PageHeader } from '../../components/ui/page-header';
 import { useSession } from '../../lib/session';
+import { SessionLoadError } from '../../components/auth/session-error';
 
 function validatePassword(password: string): string | null {
   if (password.length < 12) return 'Password must be at least 12 characters.';
@@ -17,7 +18,7 @@ function validatePassword(password: string): string | null {
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { refreshSession } = useSession();
+  const { session, isError, refreshSession } = useSession();
   const capturedToken = useRef<string | null>(null);
   const [tokenReady, setTokenReady] = useState(false);
   const [password, setPassword] = useState('');
@@ -69,7 +70,8 @@ export function ResetPasswordPage() {
         if (err.status === 400) {
           setError('This reset link is invalid or has expired. Request a new password reset.');
         } else if (err.status === 422) {
-          setFieldError(err.message || 'Please check your password.');
+          const fieldMsg = err.fields.password ?? err.fields.new_password ?? err.fields.token;
+          setFieldError(fieldMsg ?? err.message ?? 'Please check your password.');
         } else if (err.status === 429) {
           const seconds = err.retryAfter ?? 60;
           setError(`Too many attempts. Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`);
@@ -97,6 +99,8 @@ export function ResetPasswordPage() {
             <Link to="/login">Back to sign in</Link>
           </div>
         </div>
+      ) : isError && !session ? (
+        <SessionLoadError onRetry={() => void refreshSession()} />
       ) : success ? (
         <div className="space-y-4" role="status">
           <p className="text-sm text-[var(--text-muted)]">Your password has been reset. You can sign in with your new password.</p>

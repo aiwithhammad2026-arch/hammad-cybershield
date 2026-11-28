@@ -7,9 +7,10 @@ import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { PageHeader } from '../../components/ui/page-header';
 import { useSession } from '../../lib/session';
+import { SessionLoadError } from '../../components/auth/session-error';
 
 export function ForgotPasswordPage() {
-  const { session } = useSession();
+  const { session, isError, refreshSession } = useSession();
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -59,7 +60,9 @@ export function ForgotPasswordPage() {
         </p>
       )}
 
-      {!emailEnabled ? (
+      {!IS_MOCK && isError && !session ? (
+        <SessionLoadError onRetry={() => void refreshSession()} />
+      ) : !emailEnabled ? (
         <div className="space-y-4">
           <p className="text-sm text-[var(--text-muted)]" role="status">
             Email delivery is not configured in this environment. Use the CLI command below to generate a reset link.

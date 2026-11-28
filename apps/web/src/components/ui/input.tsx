@@ -8,8 +8,10 @@ export function Input({ label, error, className, id, 'aria-describedby': describ
   const errorId = error ? `${inputId}-error` : undefined;
   const ariaDescribedBy = [describedBy, errorId].filter(Boolean).join(' ') || undefined;
   return (
-    <label className="flex flex-col gap-1 text-sm" htmlFor={inputId}>
-      <span className="font-medium">{label}</span>
+    <div className="flex flex-col gap-1 text-sm">
+      <label className="font-medium" htmlFor={inputId}>
+        {label}
+      </label>
       <input
         id={inputId}
         aria-invalid={error ? true : undefined}
@@ -26,6 +28,6 @@ export function Input({ label, error, className, id, 'aria-describedby': describ
           {error}
         </span>
       )}
-    </label>
+    </div>
   );
 }

@@ -5,6 +5,7 @@ export type ApiErrorBody = {
   error?: {
     code?: string;
     message?: string;
+    fields?: Record<string, string> | unknown;
     details?: unknown;
   };
 };
@@ -12,6 +13,7 @@ export type ApiErrorBody = {
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly fields: Record<string, string>;
   readonly details: unknown;
   readonly retryAfter: number | null;
 
@@ -19,6 +21,7 @@ export class ApiError extends Error {
     status: number;
     code: string;
     message: string;
+    fields?: Record<string, string>;
     details?: unknown;
     retryAfter?: number | null;
   }) {
@@ -26,6 +29,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = opts.status;
     this.code = opts.code;
+    this.fields = opts.fields ?? {};
     this.details = opts.details;
     this.retryAfter = opts.retryAfter ?? null;
   }
@@ -67,15 +71,26 @@ function parseRetryAfter(response: Response): number | null {
   return delta > 0 ? delta : 0;
 }
 
+function normalizeFields(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
 async function parseError(response: Response): Promise<ApiError> {
   let code = 'REQUEST_FAILED';
   let message = `Request failed (${response.status})`;
+  let fields: Record<string, string> = {};
   let details: unknown;
   try {
     const data = (await response.json()) as ApiErrorBody;
     if (data && typeof data === 'object' && data.error && typeof data.error === 'object') {
       if (typeof data.error.code === 'string' && data.error.code) code = data.error.code;
       if (typeof data.error.message === 'string' && data.error.message) message = data.error.message;
+      fields = normalizeFields(data.error.fields);
       details = data.error.details;
     }
   } catch {
@@ -85,6 +100,7 @@ async function parseError(response: Response): Promise<ApiError> {
     status: response.status,
     code,
     message,
+    fields,
     details,
     retryAfter: parseRetryAfter(response),
   });

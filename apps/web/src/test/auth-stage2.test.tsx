@@ -21,6 +21,8 @@ vi.mock('../api/auth', () => mockAuth);
 import { routes } from '../router';
 import { SessionProvider } from '../lib/session';
 import { setCsrfToken } from '../api/client';
+import { sanitizeReturnTo } from '../lib/return-to';
+import { Input } from '../components/ui/input';
 
 function renderRoute(path: string, initialEntries?: Array<string | { pathname: string; state?: unknown }>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -304,5 +306,93 @@ describe('Stage 2 auth pages', () => {
       expect(mockAuth.resetPassword).toHaveBeenCalledWith({ token: 'tok123', password: 'new-long-enough-password-1' }),
     );
     await waitFor(() => expect(mockAuth.getSession.mock.calls.length).toBeGreaterThan(callsBeforeReset));
+  });
+
+  it('login shows clear message for 5xx/network and only neutral for 401 BAD_CREDENTIALS', async () => {
+    const user = userEvent.setup();
+    const { ApiError } = await import('../api/client');
+    mockAuth.getSession.mockResolvedValue(signedOutSession());
+
+    renderRoute('/login');
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+
+    mockAuth.login.mockRejectedValueOnce(new ApiError({ status: 500, code: 'INTERNAL_ERROR', message: 'Internal server error.' }));
+    await user.type(screen.getByLabelText('Email'), 'a@example.com');
+    await user.type(screen.getByLabelText('Password'), 'long-enough-password-1');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to sign in. Please try again later.');
+    expect(screen.queryByText('Invalid email or password.')).not.toBeInTheDocument();
+
+    mockAuth.login.mockRejectedValueOnce(new Error('network down'));
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to reach the server. Check your connection and try again.');
+  });
+
+  it('shows session error with Retry on auth pages when session fetch fails', async () => {
+    mockAuth.getSession.mockRejectedValue(new Error('network down'));
+
+    renderRoute('/register');
+    expect(await screen.findByRole('heading', { name: 'Create account' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Unable to load session/i);
+    expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Registration is currently closed/i)).not.toBeInTheDocument();
+
+    cleanup();
+    mockAuth.getSession.mockReset();
+    mockAuth.getSession.mockRejectedValue(new Error('network down'));
+    renderRoute('/forgot-password');
+    expect(await screen.findByRole('heading', { name: 'Forgot password' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Unable to load session/i);
+    expect(screen.queryByText(/uv run python -m app\.cli reset-link/)).not.toBeInTheDocument();
+  });
+
+  it('allows reset-password while signed in and signs out after success', async () => {
+    const user = userEvent.setup();
+    mockAuth.getSession
+      .mockResolvedValueOnce(signedInSession())
+      .mockResolvedValueOnce(signedInSession())
+      .mockResolvedValueOnce(signedOutSession());
+    mockAuth.resetPassword.mockResolvedValue(undefined);
+
+    renderRoute('/reset-password?token=tok123');
+    expect(await screen.findByLabelText('New password')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Overview' })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('New password'), 'new-long-enough-password-1');
+    await user.type(screen.getByLabelText('Confirm new password'), 'new-long-enough-password-1');
+    await user.click(screen.getByRole('button', { name: 'Reset password' }));
+    await waitFor(() => expect(mockAuth.resetPassword).toHaveBeenCalled());
+    expect(await screen.findByText(/Your password has been reset/)).toBeInTheDocument();
+  });
+
+  it('register shows field errors from API error.fields', async () => {
+    const user = userEvent.setup();
+    const { ApiError } = await import('../api/client');
+    mockAuth.getSession.mockResolvedValue(signedOutSession({ registration_open: true }));
+    mockAuth.register.mockRejectedValue(new ApiError({ status: 422, code: 'VALIDATION_ERROR', message: 'Invalid input', fields: { email: 'Email is invalid', password: 'Password is too common.' } }));
+
+    renderRoute('/register');
+    expect(await screen.findByRole('heading', { name: 'Create account' })).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Name'), 'Alice');
+    await user.type(screen.getByLabelText('Email'), 'bad');
+    await user.type(screen.getByLabelText('Password'), 'long-enough-password-1');
+    await user.click(screen.getByRole('checkbox', { name: /I accept the/i }));
+    await user.click(screen.getByRole('button', { name: 'Create account' }));
+
+    expect(await screen.findByText('Email is invalid')).toBeInTheDocument();
+    expect(screen.getByText('Password is too common.')).toBeInTheDocument();
+  });
+
+  it('keeps field error text outside label so accessible name stays stable', () => {
+    const { rerender } = render(<Input label="Password" name="password" />);
+    expect(screen.getByLabelText('Password')).toHaveAccessibleName('Password');
+    rerender(<Input label="Password" name="password" error="Password is too common." />);
+    expect(screen.getByLabelText('Password')).toHaveAccessibleName('Password');
+  });
+
+  it('sanitizeReturnTo rejects normalized paths starting with //', () => {
+    expect(sanitizeReturnTo('/..//evil.example')).toBeNull();
+    expect(sanitizeReturnTo('/%2e%2e//evil.example')).toBeNull();
+    expect(sanitizeReturnTo('/dashboard')).toBe('/dashboard');
   });
 });
