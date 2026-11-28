@@ -1,18 +1,59 @@
+import { useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
-import { Button } from '../../components/ui/button';
-import { PageHeader } from '../../components/ui/page-header';
-import { useSession } from '../../lib/session';
+import { login } from '../../api/auth';
+import { isApiError } from '../../api/client';
 import { IS_MOCK } from '../../api/env';
+import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import { PageHeader } from '../../components/ui/page-header';
+import { sanitizeReturnTo } from '../../lib/return-to';
+import { useSession } from '../../lib/session';
+
+const NEUTRAL_LOGIN_ERROR = 'Invalid email or password.';
 
 export function LoginPage() {
-  const { enterDemo } = useSession();
+  const { enterDemo, refreshSession } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/dashboard';
+  const from =
+    sanitizeReturnTo((location.state as { from?: unknown } | null)?.from) ?? '/dashboard';
+
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   async function onEnterDemo() {
-    await enterDemo();
-    navigate(from, { replace: true });
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await enterDemo();
+      navigate(from, { replace: true });
+    } catch {
+      setError('Unable to enter demo mode.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(null);
+    setIsSubmitting(true);
+    try {
+      await login({ email, password });
+      await refreshSession();
+      navigate(from, { replace: true });
+    } catch (err) {
+      if (isApiError(err) && err.status === 429) {
+        const seconds = err.retryAfter ?? 60;
+        setError(`Too many attempts. Try again in ${seconds} second${seconds === 1 ? '' : 's'}.`);
+      } else {
+        setError(NEUTRAL_LOGIN_ERROR);
+      }
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   return (
@@ -23,15 +64,46 @@ export function LoginPage() {
           <p className="text-sm text-[var(--text-muted)]">
             Mock mode is active. No real authentication is performed and no passwords are collected.
           </p>
-          <Button onClick={() => void onEnterDemo()}>Enter demo</Button>
+          {error && (
+            <p role="alert" className="text-sm text-[var(--critical)]">
+              {error}
+            </p>
+          )}
+          <Button onClick={() => void onEnterDemo()} disabled={isSubmitting}>
+            {isSubmitting ? 'Entering demo...' : 'Enter demo'}
+          </Button>
         </div>
       ) : (
-        <div className="space-y-4">
-          <p className="text-sm text-[var(--text-muted)]">
-            Real authentication will be implemented in Phase 4. This build is not using mock mode.
-          </p>
-          <Button disabled>Sign in (Phase 4)</Button>
-        </div>
+        <form className="space-y-4" onSubmit={(e) => void onSubmit(e)} noValidate>
+          {error && (
+            <p role="alert" className="rounded-[6px] border border-[var(--critical)] bg-[var(--surface-raised)] px-3 py-2 text-sm text-[var(--critical)]">
+              {error}
+            </p>
+          )}
+          <Input
+            label="Email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+            disabled={isSubmitting}
+          />
+          <Input
+            label="Password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            disabled={isSubmitting}
+          />
+          <Button type="submit" className="w-full" disabled={isSubmitting}>
+            {isSubmitting ? 'Signing in...' : 'Sign in'}
+          </Button>
+        </form>
       )}
       <div className="mt-6 flex flex-col gap-2 text-sm">
         <Link to="/register">Create account</Link>
