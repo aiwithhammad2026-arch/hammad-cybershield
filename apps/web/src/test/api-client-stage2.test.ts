@@ -52,20 +52,20 @@ describe('api client stage 2', () => {
     expect(isApiError(new Error('x'))).toBe(false);
   });
 
-  it('parses error.fields from API error body', async () => {
+  it('parses error.fields from API error body (real API string arrays)', async () => {
     vi.stubEnv('VITE_API_MODE', 'real');
     const fetchMock = vi.fn().mockResolvedValueOnce({
       ok: false,
       status: 422,
       headers: new Headers(),
-      json: async () => ({ error: { code: 'VALIDATION_ERROR', message: 'Invalid input', fields: { email: 'Bad email' } } }),
+      json: async () => ({ error: { code: 'VALIDATION_ERROR', message: 'Validation failed.', fields: { email: ['Invalid email address.'] } } }),
     });
     vi.stubGlobal('fetch', fetchMock);
     const { apiRequest, isApiError } = await import('../api/client');
     const err = await apiRequest('/api/v1/auth/register', { method: 'POST', body: {} }).catch((e: unknown) => e);
     expect(isApiError(err)).toBe(true);
     if (isApiError(err)) {
-      expect(err.fields).toEqual({ email: 'Bad email' });
+      expect(err.fields).toEqual({ email: 'Invalid email address.' });
     }
   });
 });

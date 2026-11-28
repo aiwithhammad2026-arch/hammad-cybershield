@@ -383,6 +383,21 @@ describe('Stage 2 auth pages', () => {
     expect(screen.getByText('Password is too common.')).toBeInTheDocument();
   });
 
+  it('reset form shows password field error from API fields', async () => {
+    const user = userEvent.setup();
+    const { ApiError } = await import('../api/client');
+    mockAuth.getSession.mockResolvedValue(signedOutSession());
+    mockAuth.resetPassword.mockRejectedValue(new ApiError({ status: 422, code: 'VALIDATION_ERROR', message: 'Validation failed.', fields: { password: 'Password is too common.' } }));
+
+    renderRoute('/reset-password?token=tok123');
+    expect(await screen.findByLabelText('New password')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('New password'), 'long-enough-password-1');
+    await user.type(screen.getByLabelText('Confirm new password'), 'long-enough-password-1');
+    await user.click(screen.getByRole('button', { name: 'Reset password' }));
+
+    expect(await screen.findByText('Password is too common.')).toBeInTheDocument();
+  });
+
   it('keeps field error text outside label so accessible name stays stable', () => {
     const { rerender } = render(<Input label="Password" name="password" />);
     expect(screen.getByLabelText('Password')).toHaveAccessibleName('Password');

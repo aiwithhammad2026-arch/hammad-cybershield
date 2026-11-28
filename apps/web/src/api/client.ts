@@ -75,7 +75,11 @@ function normalizeFields(value: unknown): Record<string, string> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v;
+    if (typeof v === 'string') {
+      out[k] = v;
+    } else if (Array.isArray(v) && typeof v[0] === 'string') {
+      out[k] = v[0];
+    }
   }
   return out;
 }
