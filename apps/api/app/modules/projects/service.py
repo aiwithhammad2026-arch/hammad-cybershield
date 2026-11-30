@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import secrets
 from dataclasses import dataclass
 
@@ -16,6 +17,8 @@ from app.scanner.client import SafeClient, SafeClientError, normalize_hostname
 
 VERIFY_LIMIT = 10
 VERIFY_WINDOW_SECONDS = 3600
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -65,21 +68,21 @@ async def create_project(
     if existing is not None:
         raise ServiceError(409, "PROJECT_EXISTS", "Project already exists.")
 
-    project = await repository.create_project(
-        db,
-        owner_id=user.id,
-        name=name.strip(),
-        domain=normalized_domain,
-        verification_token=token,
-    )
-    await create_audit_log(
-        db,
-        user_id=user.id,
-        action="project.create",
-        target=project.id,
-        ip=_client_ip(request),
-    )
     try:
+        project = await repository.create_project(
+            db,
+            owner_id=user.id,
+            name=name.strip(),
+            domain=normalized_domain,
+            verification_token=token,
+        )
+        await create_audit_log(
+            db,
+            user_id=user.id,
+            action="project.create",
+            target=project.id,
+            ip=_client_ip(request),
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
@@ -197,7 +200,8 @@ async def _verify_dns(
         txt_values = await client.lookup_verify_txt(domain)
     except SafeClientError:
         return False, "Verification failed."
-    except Exception:
+    except Exception as exc:
+        logger.warning("domain_verification_unexpected_error type=%s", type(exc).__name__)
         return False, "Verification failed."
     expected = f"cybershield-verify={token}"
     if any(value.strip() == expected for value in txt_values):
@@ -214,7 +218,8 @@ async def _verify_file(
         response = await client.fetch_url(url)
     except SafeClientError:
         return False, "Verification failed."
-    except Exception:
+    except Exception as exc:
+        logger.warning("domain_verification_unexpected_error type=%s", type(exc).__name__)
         return False, "Verification failed."
     if response.status_code != 200:
         return False, "Verification failed."

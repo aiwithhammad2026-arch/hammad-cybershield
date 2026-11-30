@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from app.schemas.common import PaginatedResponse, StrictModel
 
@@ -7,9 +7,23 @@ class ProjectCreateRequest(StrictModel):
     name: str = Field(min_length=1, max_length=100)
     domain: str = Field(min_length=1, max_length=255)
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
 
 class ProjectUpdateRequest(StrictModel):
     name: str = Field(min_length=1, max_length=100)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
 
 class ProjectVerifyRequest(StrictModel):

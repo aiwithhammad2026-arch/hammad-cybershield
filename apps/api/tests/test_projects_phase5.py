@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import ssl
 import threading
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable
@@ -652,3 +653,128 @@ def test_audit_logs_for_project_actions(client: TestClient) -> None:
             rows = (await db.execute(select(AuditLog))).scalars().all()
             return "\n".join(f"{r.action}|{r.target}|{r.ip}" for r in rows)
     assert token not in asyncio.run(_dump())
+
+@pytest.mark.asyncio
+async def test_parallel_create_same_domain_returns_409_not_500(client: TestClient) -> None:
+    _, csrf = _register_and_login(client, email="race@example.com")
+    app = cast(FastAPI, client.app)
+    transport = httpx2.ASGITransport(app=app)
+    headers = _auth_headers(csrf)
+    headers["Cookie"] = client.headers.get("cookie", "")  # not needed; use client cookies
+    # Extract cookies from testclient
+    cookies = dict(client.cookies)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver", cookies=cookies) as ac:
+        async def create_one(i: int) -> httpx2.Response:
+            return await ac.post(
+                "/api/v1/projects",
+                json={"name": f"Race {i}", "domain": "race.example.com"},
+                headers={"X-CSRF-Token": csrf, "Origin": "http://testserver"},
+            )
+
+        responses = await asyncio.gather(*[create_one(i) for i in range(12)])
+    codes = [r.status_code for r in responses]
+    assert codes.count(201) == 1, codes
+    assert all(c in (201, 409) for c in codes), codes
+    for r in responses:
+        if r.status_code == 409:
+            assert r.json()["error"]["code"] == "PROJECT_EXISTS"
+
+
+def test_project_name_whitespace_only_rejected_on_create_and_update(client: TestClient) -> None:
+    _, csrf = _register_and_login(client, email="spaces@example.com")
+    r = client.post(
+        "/api/v1/projects",
+        json={"name": "   ", "domain": "spaces.example.com"},
+        headers=_auth_headers(csrf),
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    p = _create_project(client, csrf, name="Valid", domain="valid-spaces.example.com")
+    r = client.patch(
+        f"/api/v1/projects/{p['id']}",
+        json={"name": " \t  "},
+        headers=_auth_headers(csrf),
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_verify_unexpected_exception_logs_type_only(client: TestClient) -> None:
+    from app.modules.projects.router import get_verify_injectables
+
+    _, csrf = _register_and_login(client, email="logexc@example.com")
+    p = _create_project(client, csrf, name="L", domain="logexc.example.com")
+    token = p["verification_token"]
+
+    class BoomResolver(FakeResolver):
+        async def resolve_txt(self, hostname: str) -> list[str]:
+            raise RuntimeError(f"secret-token={token} domain-body")
+
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        BoomResolver(),
+        None,
+    )
+    try:
+        records: list[logging.LogRecord] = []
+
+        class _Capture(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                records.append(record)
+
+        handler = _Capture(logging.WARNING)
+        target_logger = logging.getLogger("app.modules.projects.service")
+        old_level = target_logger.level
+        old_disabled = target_logger.disabled
+        old_propagate = target_logger.propagate
+        old_global_disable = logging.root.manager.disable
+        logging.disable(logging.NOTSET)
+        target_logger.setLevel(logging.WARNING)
+        target_logger.disabled = False
+        target_logger.propagate = True
+        target_logger.addHandler(handler)
+        try:
+            r = client.post(
+                f"/api/v1/projects/{p['id']}/verify",
+                json={"method": "dns"},
+                headers=_auth_headers(csrf),
+            )
+        finally:
+            target_logger.removeHandler(handler)
+            target_logger.setLevel(old_level)
+            target_logger.disabled = old_disabled
+            target_logger.propagate = old_propagate
+            logging.disable(old_global_disable)
+        assert r.status_code == 200
+        assert r.json()["verified"] is False
+        messages = [record.getMessage() for record in records]
+        assert any("RuntimeError" in m for m in messages)
+        joined = "\n".join(messages)
+        assert token not in joined
+        assert "secret-token" not in joined
+        assert "domain-body" not in joined
+    finally:
+        cast(FastAPI, client.app).dependency_overrides.pop(get_verify_injectables, None)
+
+
+def test_alembic_no_path_separator_deprecation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import warnings
+
+    db_file = tmp_path / "mig2.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("APP_URL", "http://testserver")
+    monkeypatch.setenv("SECRET_KEY", "test-secret-key")
+    monkeypatch.setenv("ALLOWED_HOSTS", "testserver,localhost,127.0.0.1")
+    get_settings.cache_clear()
+
+    cfg = Config("alembic.ini")
+    cfg.set_main_option("script_location", "migrations")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        command.upgrade(cfg, "0003_phase5_projects")
+    messages = [str(w.message) for w in caught]
+    assert not any("path_separator" in m for m in messages), messages
+    get_settings.cache_clear()
