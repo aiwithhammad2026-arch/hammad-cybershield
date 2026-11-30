@@ -5,7 +5,8 @@ import ipaddress
 import re
 import ssl
 import time
-from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable, Mapping
+import unicodedata
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Protocol
@@ -15,6 +16,7 @@ import dns.asyncresolver
 import dns.exception
 import dns.resolver
 import httpx2
+import idna
 
 USER_AGENT = "HammadCyberShield/1.0"
 ALLOWED_PORTS = {80, 443}
@@ -53,7 +55,7 @@ class Resolver(Protocol):
 @dataclass(frozen=True)
 class SafeResponse:
     status_code: int
-    headers: Mapping[str, str]
+    headers: httpx2.Headers
     url: str
     text: str
     content: bytes
@@ -150,6 +152,10 @@ def _is_forbidden_ipv6(addr: ipaddress.IPv6Address) -> bool:
     if addr.ipv4_mapped is not None:
         return _is_forbidden_ipv4(addr.ipv4_mapped)
 
+    # Allow IPv6 only inside 2000::/3; keep existing special-range rejections inside it.
+    if addr not in ipaddress.ip_network("2000::/3"):
+        return True
+
     # NAT64 well-known prefix 64:ff9b::/96 (and explicit examples).
     if addr in ipaddress.ip_network("64:ff9b::/96"):
         return True
@@ -214,30 +220,52 @@ def _looks_like_ip_literal(host: str) -> bool:
     return False
 
 
+def _normalize_hostname_input(hostname: str) -> str:
+    # Normalize first: NFKC, map dot-like separators, lower, trim trailing dot/space.
+    value = unicodedata.normalize("NFKC", hostname)
+    value = value.replace("\u3002", ".").replace("\uff0e", ".").replace("\uff61", ".")
+    value = value.strip().lower().rstrip(".")
+    return value
+
+
+def _is_all_numeric_label(label: str) -> bool:
+    return bool(label) and label.isascii() and label.isdigit()
+
+
 def normalize_hostname(hostname: str) -> str:
-    raw = hostname.strip().lower().rstrip(".")
+    raw = _normalize_hostname_input(hostname)
     if not raw:
         raise SafeTargetError("Hostname is required.")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        raise SafeTargetError("Invalid hostname.")
+
+    # Checks on normalized input before IDNA.
     if raw == "localhost" or raw.endswith(".localhost"):
         raise SafeTargetError("Localhost targets are not allowed.")
     if _looks_like_ip_literal(raw):
         raise SafeTargetError("IP address targets are not allowed.")
+
     try:
-        # IDNA validation/normalization. UTS46-like behavior via idna codec.
-        ascii_host = raw.encode("idna").decode("ascii").lower().rstrip(".")
+        # IDNA 2008 / UTS46 via idna package (not stdlib "idna" codec).
+        ascii_host = idna.encode(raw, uts46=True).decode("ascii").lower().rstrip(".")
     except Exception as exc:
         raise SafeTargetError("Invalid hostname.") from exc
+
     if not ascii_host or len(ascii_host) > 253:
         raise SafeTargetError("Invalid hostname.")
     labels = ascii_host.split(".")
     if len(labels) < 2:
-        # Require a dotted hostname; single-label hosts are not acceptable targets.
         raise SafeTargetError("Hostname must be a fully qualified domain.")
     for label in labels:
         if not label or len(label) > 63 or not _HOSTNAME_LABEL_RE.fullmatch(label):
             raise SafeTargetError("Invalid hostname.")
+    # Final ASCII name checks.
     if ascii_host == "localhost" or ascii_host.endswith(".localhost"):
         raise SafeTargetError("Localhost targets are not allowed.")
+    if _looks_like_ip_literal(ascii_host):
+        raise SafeTargetError("IP address targets are not allowed.")
+    if _is_all_numeric_label(labels[-1]):
+        raise SafeTargetError("Invalid hostname.")
     return ascii_host
 
 
@@ -394,6 +422,7 @@ class SafeClient:
         self._transport_factory = transport_factory
         self._request_count = 0
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
+        self._deadline = time.monotonic() + TOTAL_DEADLINE
 
     async def resolve_and_validate_ips(self, hostname: str) -> list[str]:
         ips = await self._resolver.resolve_ips(hostname)
@@ -410,18 +439,26 @@ class SafeClient:
 
     async def lookup_verify_txt(self, domain: str) -> list[str]:
         host = normalize_hostname(domain)
-        await self.resolve_and_validate_ips(host)
-        # DNS TXT is looked up through the resolver interface (controlled in tests).
-        # We resolve/validate host IPs first to avoid obvious internal target abuse.
+        # DNS TXT lookup goes through the resolver interface; no A/AAAA requirement.
         return await self._resolver.resolve_txt(host)
 
     async def fetch_url(self, url: str) -> SafeResponse:
         if self._request_count >= MAX_REQUESTS_PER_CLIENT:
             raise SafeRequestError("Safe client request limit exceeded.")
-        deadline = time.monotonic() + TOTAL_DEADLINE
-        return await self._fetch_with_redirects(
-            url, deadline=deadline, redirects=0, original_host=None, original_scheme=None
-        )
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise SafeRequestError("Total deadline exceeded.")
+        try:
+            async with asyncio.timeout(remaining):
+                return await self._fetch_with_redirects(
+                    url,
+                    deadline=self._deadline,
+                    redirects=0,
+                    original_host=None,
+                    original_scheme=None,
+                )
+        except TimeoutError as exc:
+            raise SafeRequestError("Total deadline exceeded.") from exc
 
     async def _fetch_with_redirects(
         self,
@@ -548,12 +585,11 @@ class SafeClient:
                         content = await _read_limited_body(
                             resp, deadline=deadline, max_bytes=MAX_RESPONSE_BYTES
                         )
-                        headers = {k.lower(): v for k, v in resp.headers.items()}
                         return SafeResponse(
                             status_code=resp.status_code,
-                            headers=headers,
+                            headers=httpx2.Headers(resp.headers.raw),
                             url=str(resp.url),
-                            text=_decode_text(content, headers.get("content-type")),
+                            text=_decode_text(content, resp.headers.get("content-type")),
                             content=content,
                         )
                 except SafeClientError:

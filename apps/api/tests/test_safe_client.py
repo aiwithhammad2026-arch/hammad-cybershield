@@ -665,3 +665,169 @@ async def test_tls_sni_right_name_accepted_wrong_name_rejected(tmp_path: Path) -
             await client2.fetch_url("https://wrong.example/")
     finally:
         server.shutdown()
+
+# --- Stage 1 review fixes: failing tests first ---
+
+
+def test_fullwidth_and_ideographic_dot_ip_rejected() -> None:
+    # Full-width digits and dots / ideographic dot should be normalized then rejected as IP.
+    with pytest.raises(SafeTargetError):
+        normalize_hostname("１２７．０．０．１")
+    with pytest.raises(SafeTargetError):
+        normalize_hostname("127。0。0。1")
+    with pytest.raises(SafeTargetError):
+        normalize_hostname("１６９．２５４．１６９．２５４")
+
+
+def test_idna_2008_uts46_fass_de_not_mapped() -> None:
+    # stdlib idna codec maps faß.de -> fass.de; IDNA 2008/UTS46 should keep xn--fa-hia.de
+    assert normalize_hostname("faß.de") == "xn--fa-hia.de"
+
+
+def test_fec0_ipv6_rejected() -> None:
+    assert is_forbidden_ip("fec0::1") is True
+    # Only 2000::/3 should be allowed for global IPv6 (plus existing rejections inside it)
+    assert is_forbidden_ip("2001:4860:4860::8888") is False
+
+
+@pytest.mark.asyncio
+async def test_lookup_verify_txt_does_not_require_a_aaaa() -> None:
+    resolver = FakeResolver(ips=[], txt=["cybershield-verify=token123"])
+    client = SafeClient(resolver=resolver)
+    values = await client.lookup_verify_txt("example.com")
+    assert values == ["cybershield-verify=token123"]
+    assert ("txt", "example.com") in resolver.calls
+
+
+@pytest.mark.asyncio
+async def test_repeated_headers_preserved() -> None:
+    class H(_Handler):
+        def do_GET(self) -> None:  # noqa: N802
+            type(self).request_paths.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Set-Cookie", "a=1")
+            self.send_header("Set-Cookie", "b=2")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    server, port = _start_http_server(H)
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
+        resp = await client.fetch_url("http://example.com/")
+        # headers should preserve duplicates
+        if hasattr(resp.headers, "get_list"):
+            set_cookies = resp.headers.get_list("set-cookie")
+        else:
+            raw = (
+                list(resp.headers.multi_items())
+                if hasattr(resp.headers, "multi_items")
+                else list(resp.headers.items())
+            )
+            set_cookies = [v for k, v in raw if str(k).lower() == "set-cookie"]
+        assert set_cookies == ["a=1", "b=2"]
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_compression_bomb_rejected() -> None:
+    import gzip
+
+    bomb = gzip.compress(b"a" * (2 * 1024 * 1024))
+
+    class H(_Handler):
+        def do_GET(self) -> None:  # noqa: N802
+            type(self).request_paths.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(bomb)))
+            self.end_headers()
+            self.wfile.write(bomb)
+
+    server, port = _start_http_server(H)
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
+        with pytest.raises(SafeRequestError):
+            await client.fetch_url("http://example.com/bomb")
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_total_deadline_enforced_during_header_drip() -> None:
+    import socket
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    stop = threading.Event()
+
+    def serve() -> None:
+        srv.settimeout(1.0)
+        try:
+            conn, _ = srv.accept()
+        except Exception:
+            return
+        with conn:
+            try:
+                conn.recv(4096)
+                conn.sendall(b"HTTP/1.1 200 OK\r\n")
+                for _ in range(40):
+                    if stop.is_set():
+                        break
+                    conn.sendall(b"X-Drip: 1\r\n")
+                    time.sleep(0.25)
+                conn.sendall(b"Content-Length: 2\r\n\r\nok")
+            except Exception:  # noqa: S110
+                pass
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
+        client._deadline = time.monotonic() + 2.0
+        started = time.monotonic()
+        with pytest.raises(SafeRequestError):
+            await asyncio.wait_for(client.fetch_url("http://example.com/drip-headers"), timeout=4)
+        elapsed = time.monotonic() - started
+        assert elapsed < 4.0
+    finally:
+        stop.set()
+        try:
+            srv.close()
+        except Exception:  # noqa: S110
+            pass
+
+
+@pytest.mark.asyncio
+async def test_total_budget_is_for_whole_client_not_per_fetch() -> None:
+    class H(_Handler):
+        response_body = b"ok"
+
+    server, port = _start_http_server(H)
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
+        # Simulate a client that has already consumed almost all of its 60s budget.
+        client._deadline = time.monotonic() + 0.1
+        await asyncio.sleep(0.15)
+        with pytest.raises(SafeRequestError):
+            await client.fetch_url("http://example.com/late")
+    finally:
+        server.shutdown()
