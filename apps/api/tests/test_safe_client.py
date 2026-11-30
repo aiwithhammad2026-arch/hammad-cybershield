@@ -831,3 +831,15 @@ async def test_total_budget_is_for_whole_client_not_per_fetch() -> None:
             await client.fetch_url("http://example.com/late")
     finally:
         server.shutdown()
+
+@pytest.mark.asyncio
+async def test_lookup_verify_txt_under_total_deadline() -> None:
+    class SlowResolver(FakeResolver):
+        async def resolve_txt(self, hostname: str) -> list[str]:
+            await asyncio.sleep(2.0)
+            return ["cybershield-verify=token"]
+
+    client = SafeClient(resolver=SlowResolver(ips=["93.184.216.34"]))
+    client._deadline = time.monotonic() + 0.2
+    with pytest.raises(SafeRequestError):
+        await client.lookup_verify_txt("example.com")

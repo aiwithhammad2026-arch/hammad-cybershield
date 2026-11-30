@@ -88,3 +88,19 @@ class RateLimit(Base):
     count: Mapped[int] = mapped_column(Integer, nullable=False)
 
     __table_args__ = (UniqueConstraint("key", "window_start", name="pk_rate_limits"),)
+
+
+class Project(Base):
+    __tablename__ = "projects"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    owner_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String, nullable=False)
+    domain: Mapped[str] = mapped_column(String, nullable=False)
+    verification_token: Mapped[str] = mapped_column(String, nullable=False)
+    verified_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String, nullable=False, default=utc_now_iso)
+
+    __table_args__ = (UniqueConstraint("owner_id", "domain", name="uq_projects_owner_domain"),)

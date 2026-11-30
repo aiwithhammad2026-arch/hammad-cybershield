@@ -439,8 +439,15 @@ class SafeClient:
 
     async def lookup_verify_txt(self, domain: str) -> list[str]:
         host = normalize_hostname(domain)
-        # DNS TXT lookup goes through the resolver interface; no A/AAAA requirement.
-        return await self._resolver.resolve_txt(host)
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise SafeRequestError("Total deadline exceeded.")
+        try:
+            async with asyncio.timeout(remaining):
+                # DNS TXT lookup goes through the resolver interface; no A/AAAA requirement.
+                return await self._resolver.resolve_txt(host)
+        except TimeoutError as exc:
+            raise SafeRequestError("Total deadline exceeded.") from exc
 
     async def fetch_url(self, url: str) -> SafeResponse:
         if self._request_count >= MAX_REQUESTS_PER_CLIENT:

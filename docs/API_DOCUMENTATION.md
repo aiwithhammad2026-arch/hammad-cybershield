@@ -23,7 +23,7 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | 404 | `NOT_FOUND` |
 | 405 | `METHOD_NOT_ALLOWED` |
 | 413 | `REQUEST_TOO_LARGE` |
-| 409 | `SCAN_ALREADY_ACTIVE`, `ACCOUNT_EXISTS` |
+| 409 | `SCAN_ALREADY_ACTIVE`, `ACCOUNT_EXISTS`, `PROJECT_EXISTS` |
 | 422 | `VALIDATION_ERROR` |
 | 429 | `RATE_LIMITED` (with `Retry-After`) |
 | 500 | `INTERNAL_ERROR` |
@@ -52,7 +52,7 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | `GET /projects/{id}` | – | project, trend |
 | `PATCH /projects/{id}` | name | 200 (domain cannot change) |
 | `DELETE /projects/{id}` | – | 204 |
-| `POST /projects/{id}/verify` | method: `dns` or `file` | 200 result |
+| `POST /projects/{id}/verify` | method: `dns` or `file` | 200 result (`verified`, `method`, `message`) |
 | `GET /scans` | project_id, status | list |
 | `POST /scans` | project_id, path, authorized: true | 202 queued |
 | `GET /scans/{id}` | – | status, checks, findings |
@@ -82,6 +82,14 @@ Content-Type: application/json
 { "project_id": "…", "path": "/", "authorized": true }
 ```
 `path` starts with `/`, is at most 512 characters, and has no scheme, host, query or fragment.
+
+## Domain verification (Phase 5)
+
+- Domains are normalized with the safe client hostname rules (IDNA 2008/UTS46, lowercase, no IPs/localhost/credentials). Bad domain returns 400 `INVALID_TARGET`. Duplicate domain for the same owner returns 409 `PROJECT_EXISTS`.
+- `POST /projects/{id}/verify` is rate-limited to 10 attempts per hour per user (counted before any network call). All verification network calls go through the safe client; a new safe client is used per verification.
+- **DNS:** exact domain only. A TXT record on the exact domain must contain a value exactly `cybershield-verify=<token>`.
+- **File:** exact domain only, HTTPS, `https://<domain>/.well-known/cybershield.txt`, status 200 only, trimmed body must exactly equal the token. Redirects are never automatic; at most 3 same-hostname redirects with full safe-client checks on each, never https down to http.
+- Verification failures return 200 with `{"verified":false,"method":"...","message":"..."}` and a plain message (no resolved IPs/internal errors). Ownership is enforced on every project query; other users get 404.
 
 ## Local password reset
 
