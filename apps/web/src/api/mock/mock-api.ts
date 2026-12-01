@@ -256,6 +256,44 @@ export async function mockApi<T>(path: string, options: RequestOptions = {}): Pr
     return { items: [] } as T;
   }
 
+  if (path === '/api/v1/projects' && method === 'POST') {
+    const body = (options.body ?? {}) as { name?: string; domain?: string };
+    return {
+      id: 'proj-demo-new',
+      name: body.name ?? 'Demo Project',
+      domain: body.domain ?? 'example.com',
+      verification_token: 'cybershield-verify-demo-token',
+      verified_at: null,
+      created_at: nowIso(),
+      last_scan_at: null,
+      risk: null,
+    } as T;
+  }
+  if (path.match(/^\/api\/v1\/projects\/[^/]+\/verify$/) && method === 'POST') {
+    const body = (options.body ?? {}) as { method?: string };
+    return {
+      verified: false,
+      method: body.method ?? 'dns',
+      message: 'Demo mode: verification not performed against real DNS or files.',
+    } as T;
+  }
+  if (path.match(/^\/api\/v1\/projects\/[^/]+$/) && method === 'PATCH') {
+    const body = (options.body ?? {}) as { name?: string };
+    return {
+      id: 'proj-1',
+      name: body.name ?? 'Example Site',
+      domain: 'example.com',
+      verification_token: 'cybershield-verify-demo',
+      verified_at: nowIso(),
+      created_at: nowIso(),
+      last_scan_at: nowIso(),
+      risk: 'medium',
+    } as T;
+  }
+  if (path.match(/^\/api\/v1\/projects\/[^/]+$/) && method === 'DELETE') {
+    return undefined as T;
+  }
+
   if (method !== 'GET') {
     return { demo: true, message: 'Demo mode: action not performed.' } as T;
   }
