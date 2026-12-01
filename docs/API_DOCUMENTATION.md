@@ -53,10 +53,11 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | `PATCH /projects/{id}` | name | 200 (domain cannot change) |
 | `DELETE /projects/{id}` | – | 204 |
 | `POST /projects/{id}/verify` | method: `dns` or `file` | 200 result (`verified`, `method`, `message`) |
-| `GET /scans` | project_id, status | list |
-| `POST /scans` | project_id, path, authorized: true | 202 queued |
-| `GET /scans/{id}` | – | status, checks, findings |
-| `POST /scans/{id}/cancel` | – | 202 |
+| `GET /scans` | project_id, status, sort, page, page_size | list (invalid status -> 422) |
+| `POST /scans`| project_id, path, authorized: true | 202 queued (403 `DOMAIN_NOT_VERIFIED`, 409 active, 429 rate-limited) |
+| `GET /scans/{id}` | — | detail with `checks` and `findings` arrays (empty until 6.3) |
+| `POST /scans/{id}/cancel` | — | 202 (queued -> cancelled, running -> cancel requested) |
+| \POST /scans/{id}/cancel\ | — | 202 (queued -> cancelled, running -> cancel requested) |
 | `GET /findings` | severity, category, status, project_id | list |
 | `GET /findings/{id}` | – | detail, evidence, remediation |
 | `PATCH /findings/{id}` | status, reason | 200 |

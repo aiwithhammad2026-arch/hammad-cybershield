@@ -15,6 +15,7 @@ from app.schemas.scans import ScanCreateRequest, ScanDetailResponse, ScanListRes
 router = APIRouter(prefix="/scans", tags=["scans"])
 
 SCAN_SORTS = {"created_at", "-created_at", "status", "-status"}
+SCAN_STATUSES = {"queued", "running", "completed", "failed", "cancelled"}
 
 
 def _handle_error(request: Request, exc: ServiceError | AuthError) -> Response:
@@ -30,7 +31,11 @@ def _handle_error(request: Request, exc: ServiceError | AuthError) -> Response:
     return resp
 
 
-@router.get("", response_model=ScanListResponse, responses={401: {"model": ErrorResponse}})
+@router.get(
+    "",
+    response_model=ScanListResponse,
+    responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+)
 async def list_scans(
     request: Request,
     pagination: PaginationParams = Depends(pagination_params),
@@ -40,6 +45,8 @@ async def list_scans(
 ) -> ScanListResponse | Response:
     try:
         validate_sort(pagination.sort, SCAN_SORTS)
+        if status is not None and status not in SCAN_STATUSES:
+            raise ServiceError(422, "VALIDATION_ERROR", "Invalid status filter.")
         data = await service.list_scans(
             db,
             request=request,
