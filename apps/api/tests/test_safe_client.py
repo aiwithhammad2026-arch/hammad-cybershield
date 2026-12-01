@@ -97,9 +97,7 @@ def _start_http_server(handler: type[_Handler]) -> tuple[ThreadingHTTPServer, in
 
 
 def _transport_to_localhost(local_port: int) -> Callable[..., httpx2.AsyncBaseTransport]:
-    def factory(
-        *, pinned_ip: str, host: str, port: int, scheme: str
-    ) -> httpx2.AsyncBaseTransport:
+    def factory(*, pinned_ip: str, host: str, port: int, scheme: str) -> httpx2.AsyncBaseTransport:
         # Test-only injection via constructor; connects to local test server.
         if scheme == "https":
             return _LocalTLSHTTPTransport(
@@ -196,12 +194,25 @@ class _FixedPortBackend:
         self._pinned_ip = pinned_ip
         self._pinned_port = pinned_port
 
-    async def connect_tcp(self, host: str, port: int, timeout: float | None = None, local_address: str | None = None, socket_options=None):  # type: ignore[no-untyped-def]
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ):  # type: ignore[no-untyped-def]
         return await self._backend.connect_tcp(  # type: ignore[attr-defined]
-            self._pinned_ip, self._pinned_port, timeout=timeout, local_address=local_address, socket_options=socket_options
+            self._pinned_ip,
+            self._pinned_port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
         )
 
-    async def connect_unix_socket(self, path: str, timeout: float | None = None, socket_options=None):  # type: ignore[no-untyped-def]
+    async def connect_unix_socket(
+        self, path: str, timeout: float | None = None, socket_options=None
+    ):  # type: ignore[no-untyped-def]
         raise RuntimeError("not used")
 
     async def sleep(self, seconds: float) -> None:
@@ -225,7 +236,9 @@ class _Stream(httpx2.AsyncByteStream):
         if callable(aclose):
             await aclose()
 
+
 # --- IP validation tests ---
+
 
 @pytest.mark.parametrize(
     "ip",
@@ -284,7 +297,12 @@ def test_hostname_normalization_and_rejections() -> None:
 
 def test_validate_target_url_rules() -> None:
     host, scheme, port, url = validate_target_url("https://Example.com/path?q=1")
-    assert (host, scheme, port, url) == ("example.com", "https", 443, "https://example.com/path?q=1")
+    assert (host, scheme, port, url) == (
+        "example.com",
+        "https",
+        443,
+        "https://example.com/path?q=1",
+    )
     with pytest.raises(SafeTargetError):
         validate_target_url("ftp://example.com/file")
     with pytest.raises(SafeTargetError):
@@ -434,6 +452,7 @@ async def test_redirect_revalidates_each_hop() -> None:
     finally:
         server.shutdown()
 
+
 @pytest.mark.asyncio
 async def test_redirect_max_3_allowed_then_rejected() -> None:
     class H(_Handler):
@@ -442,7 +461,7 @@ async def test_redirect_max_3_allowed_then_rejected() -> None:
             n = int(self.path.rsplit("/", 1)[-1])
             if n < 4:
                 self.send_response(302)
-                self.send_header("Location", f"/r/{n+1}")
+                self.send_header("Location", f"/r/{n + 1}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
@@ -538,7 +557,10 @@ async def test_request_limit_10() -> None:
 
     server, port = _start_http_server(H)
     try:
-        client = SafeClient(resolver=FakeResolver(ips=["93.184.216.34"]), transport_factory=_transport_to_localhost(port))
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
         for _ in range(MAX_REQUESTS_PER_CLIENT):
             resp = await client.fetch_url("http://example.com/")
             assert resp.status_code == 200
@@ -561,7 +583,10 @@ async def test_concurrency_limit_2() -> None:
 
     server, port = _start_http_server(H)
     try:
-        client = SafeClient(resolver=FakeResolver(ips=["93.184.216.34"]), transport_factory=_transport_to_localhost(port))
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
 
         async def one(i: int) -> int:
             r = await client.fetch_url(f"http://example.com/{i}")
@@ -589,6 +614,7 @@ def test_injection_not_reachable_from_env_or_settings(monkeypatch: pytest.Monkey
 
     assert isinstance(client._resolver, DefaultResolver)
     assert client._transport_factory is None
+
 
 def _make_test_cert(tmp_path: Path) -> tuple[Path, Path]:
     from datetime import UTC, datetime, timedelta
@@ -665,6 +691,7 @@ async def test_tls_sni_right_name_accepted_wrong_name_rejected(tmp_path: Path) -
             await client2.fetch_url("https://wrong.example/")
     finally:
         server.shutdown()
+
 
 # --- Stage 1 review fixes: failing tests first ---
 
@@ -831,6 +858,7 @@ async def test_total_budget_is_for_whole_client_not_per_fetch() -> None:
             await client.fetch_url("http://example.com/late")
     finally:
         server.shutdown()
+
 
 @pytest.mark.asyncio
 async def test_lookup_verify_txt_under_total_deadline() -> None:

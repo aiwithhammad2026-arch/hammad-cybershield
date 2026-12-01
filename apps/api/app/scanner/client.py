@@ -586,9 +586,7 @@ class SafeClient:
                 headers={"User-Agent": USER_AGENT},
             ) as client:
                 try:
-                    async with client.stream(
-                        "GET", normalized_url, headers={"Host": host}
-                    ) as resp:
+                    async with client.stream("GET", normalized_url, headers={"Host": host}) as resp:
                         content = await _read_limited_body(
                             resp, deadline=deadline, max_bytes=MAX_RESPONSE_BYTES
                         )

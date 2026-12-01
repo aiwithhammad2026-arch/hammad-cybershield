@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass
 
@@ -47,9 +47,7 @@ def scan_to_response(scan: Scan) -> dict[str, object]:
     }
 
 
-async def _get_owned_project(
-    db: AsyncSession, *, project_id: str, owner_id: str
-) -> Project | None:
+async def _get_owned_project(db: AsyncSession, *, project_id: str, owner_id: str) -> Project | None:
     from sqlalchemy import select
 
     result = await db.execute(
@@ -132,9 +130,7 @@ async def list_scans(
     user = session.user
 
     stmt = (
-        select(Scan)
-        .join(Project, Project.id == Scan.project_id)
-        .where(Project.owner_id == user.id)
+        select(Scan).join(Project, Project.id == Scan.project_id).where(Project.owner_id == user.id)
     )
     count_stmt = (
         select(func.count())
@@ -189,9 +185,7 @@ async def cancel_scan(db: AsyncSession, *, request: Request, scan_id: str) -> di
         raise ServiceError(404, "NOT_FOUND", "Not found.")
 
     if scan.status == "queued":
-        updated = await repository.cancel_scan_if_queued(
-            db, scan_id=scan_id, owner_id=user_id
-        )
+        updated = await repository.cancel_scan_if_queued(db, scan_id=scan_id, owner_id=user_id)
         if updated is not None and updated.status == "cancelled":
             await create_audit_log(
                 db,
@@ -201,9 +195,7 @@ async def cancel_scan(db: AsyncSession, *, request: Request, scan_id: str) -> di
                 ip=client_ip,
             )
             await db.commit()
-            refreshed = await get_scan_by_id_for_owner(
-                db, scan_id=scan_id, owner_id=user_id
-            )
+            refreshed = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=user_id)
             if refreshed is None:
                 raise ServiceError(404, "NOT_FOUND", "Not found.")
             return scan_to_response(refreshed)
@@ -214,9 +206,7 @@ async def cancel_scan(db: AsyncSession, *, request: Request, scan_id: str) -> di
             raise ServiceError(404, "NOT_FOUND", "Not found.")
 
     if scan.status == "running":
-        updated = await repository.request_cancel_running(
-            db, scan_id=scan_id, owner_id=user_id
-        )
+        updated = await repository.request_cancel_running(db, scan_id=scan_id, owner_id=user_id)
         if updated is not None and updated.cancel_requested:
             await create_audit_log(
                 db,
@@ -226,9 +216,7 @@ async def cancel_scan(db: AsyncSession, *, request: Request, scan_id: str) -> di
                 ip=client_ip,
             )
             await db.commit()
-            refreshed = await get_scan_by_id_for_owner(
-                db, scan_id=scan_id, owner_id=user_id
-            )
+            refreshed = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=user_id)
             if refreshed is None:
                 raise ServiceError(404, "NOT_FOUND", "Not found.")
             return scan_to_response(refreshed)

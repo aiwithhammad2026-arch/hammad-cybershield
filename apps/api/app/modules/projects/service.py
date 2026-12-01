@@ -120,9 +120,7 @@ async def list_projects(
     }
 
 
-async def get_project(
-    db: AsyncSession, *, request: Request, project_id: str
-) -> dict[str, object]:
+async def get_project(db: AsyncSession, *, request: Request, project_id: str) -> dict[str, object]:
     session = await require_current_session(db, request)
     project = await repository.get_project_by_id_owner(
         db, project_id=project_id, owner_id=session.user.id

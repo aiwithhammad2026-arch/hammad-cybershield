@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -49,7 +49,9 @@ async def _seed_user_project(db: AsyncSession, *, verified: bool = True) -> tupl
 
 
 @pytest.mark.asyncio
-async def test_migration_0004_upgrade_downgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_migration_0004_upgrade_downgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     db_file = tmp_path / "mig.db"
     db_url = f"sqlite+aiosqlite:///{db_file.as_posix()}"
     monkeypatch.setenv("DATABASE_URL", db_url)
@@ -173,7 +175,11 @@ async def test_stale_heartbeat_marks_running_failed() -> None:
         assert count == 1
 
     async with session_local() as db:
-        row = (await db.execute(text("SELECT status, error_code, finished_at FROM scans WHERE id='s1'"))).first()
+        row = (
+            await db.execute(
+                text("SELECT status, error_code, finished_at FROM scans WHERE id='s1'")
+            )
+        ).first()
         assert row is not None
         assert row[0] == "failed"
         assert row[1] == "WORKER_TIMEOUT"

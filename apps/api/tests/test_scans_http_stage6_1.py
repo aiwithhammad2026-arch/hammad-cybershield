@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +12,11 @@ from app.core.config import get_settings
 
 
 def _register_and_login(
-    client: TestClient, *, email: str, name: str = "User", password: str = "long-enough-password-123"
+    client: TestClient,
+    *,
+    email: str,
+    name: str = "User",
+    password: str = "long-enough-password-123",
 ) -> tuple[dict[str, Any], str]:
     r = client.post(
         "/api/v1/auth/register",
@@ -33,7 +37,9 @@ def _auth_headers(csrf: str) -> dict[str, str]:
 
 
 def _create_project(client: TestClient, csrf: str, *, name: str, domain: str) -> dict[str, Any]:
-    r = client.post("/api/v1/projects", json={"name": name, "domain": domain}, headers=_auth_headers(csrf))
+    r = client.post(
+        "/api/v1/projects", json={"name": name, "domain": domain}, headers=_auth_headers(csrf)
+    )
     assert r.status_code == 201, r.text
     return cast(dict[str, Any], r.json())
 
@@ -102,7 +108,9 @@ def test_cancel_queued_scan_returns_202_and_cancelled(app_client: TestClient) ->
     assert get.json()["status"] == "cancelled"
 
 
-def test_cancel_running_finished_and_other_user(app_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cancel_running_finished_and_other_user(
+    app_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _, csrf_a = _register_and_login(app_client, email="a@example.com")
     project = _create_project(app_client, csrf_a, name="P", domain="run.example.com")
     _verify_project_dns(app_client, csrf_a, project)
@@ -122,17 +130,28 @@ def test_cancel_running_finished_and_other_user(app_client: TestClient, monkeypa
 
     async def _set_running() -> None:
         async with get_session_local()() as db:
-            await db.execute(text("UPDATE scans SET status='running', heartbeat_at=created_at, started_at=created_at WHERE id=:id"), {"id": scan_id})
+            await db.execute(
+                text(
+                    "UPDATE scans SET status='running', heartbeat_at=created_at, started_at=created_at WHERE id=:id"
+                ),
+                {"id": scan_id},
+            )
             await db.commit()
+
     asyncio.run(_set_running())
 
-    cancel_running = app_client.post(f"/api/v1/scans/{scan_id}/cancel", headers=_auth_headers(csrf_a))
+    cancel_running = app_client.post(
+        f"/api/v1/scans/{scan_id}/cancel", headers=_auth_headers(csrf_a)
+    )
     assert cancel_running.status_code == 202, cancel_running.text
     assert cancel_running.json()["cancel_requested"] is True
 
     async def _set_finished(status: str) -> str:
         async with get_session_local()() as db:
-            await db.execute(text("UPDATE scans SET status=:s, finished_at=created_at WHERE id=:id"), {"s": status, "id": scan_id})
+            await db.execute(
+                text("UPDATE scans SET status=:s, finished_at=created_at WHERE id=:id"),
+                {"s": status, "id": scan_id},
+            )
             await db.commit()
         return status
 
@@ -152,7 +171,9 @@ def test_cancel_running_finished_and_other_user(app_client: TestClient, monkeypa
     assert r2.status_code == 404, r2.text
 
 
-def test_user_cannot_start_scan_on_other_users_project(app_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_user_cannot_start_scan_on_other_users_project(
+    app_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _, csrf_a = _register_and_login(app_client, email="a@example.com")
     project = _create_project(app_client, csrf_a, name="A", domain="a.example.com")
     _verify_project_dns(app_client, csrf_a, project)
@@ -173,7 +194,11 @@ def test_list_scans_shows_only_own(app_client: TestClient, monkeypatch: pytest.M
     _, csrf_a = _register_and_login(app_client, email="a@example.com")
     project_a = _create_project(app_client, csrf_a, name="A", domain="lista.example.com")
     _verify_project_dns(app_client, csrf_a, project_a)
-    r1 = app_client.post("/api/v1/scans", json={"project_id": project_a["id"], "path": "/", "authorized": True}, headers=_auth_headers(csrf_a))
+    r1 = app_client.post(
+        "/api/v1/scans",
+        json={"project_id": project_a["id"], "path": "/", "authorized": True},
+        headers=_auth_headers(csrf_a),
+    )
     assert r1.status_code == 202
 
     la = app_client.get("/api/v1/scans", headers=_auth_headers(csrf_a))
@@ -186,7 +211,11 @@ def test_list_scans_shows_only_own(app_client: TestClient, monkeypatch: pytest.M
     _, csrf_b = _register_and_login(app_client, email="b@example.com")
     project_b = _create_project(app_client, csrf_b, name="B", domain="listb.example.com")
     _verify_project_dns(app_client, csrf_b, project_b)
-    r2 = app_client.post("/api/v1/scans", json={"project_id": project_b["id"], "path": "/", "authorized": True}, headers=_auth_headers(csrf_b))
+    r2 = app_client.post(
+        "/api/v1/scans",
+        json={"project_id": project_b["id"], "path": "/", "authorized": True},
+        headers=_auth_headers(csrf_b),
+    )
     assert r2.status_code == 202
 
     lb = app_client.get("/api/v1/scans", headers=_auth_headers(csrf_b))

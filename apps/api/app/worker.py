@@ -1,4 +1,4 @@
-﻿from app.modules.scans.worker import main
+from app.modules.scans.worker import main
 
 
 def run_worker() -> None:

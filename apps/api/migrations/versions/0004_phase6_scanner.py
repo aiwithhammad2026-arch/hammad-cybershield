@@ -1,4 +1,4 @@
-﻿"""phase 6 scanner tables
+"""phase 6 scanner tables
 
 Revision ID: 0004_phase6_scanner
 Revises: 0003_phase5_projects
