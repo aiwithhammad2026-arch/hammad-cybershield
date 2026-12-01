@@ -61,6 +61,12 @@ IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("POST", "/api/v1/me/password"),
     ("GET", "/api/v1/me/sessions"),
     ("DELETE", "/api/v1/me/sessions/{session_id}"),
+    ("GET", "/api/v1/projects"),
+    ("POST", "/api/v1/projects"),
+    ("GET", "/api/v1/projects/{project_id}"),
+    ("PATCH", "/api/v1/projects/{project_id}"),
+    ("DELETE", "/api/v1/projects/{project_id}"),
+    ("POST", "/api/v1/projects/{project_id}/verify"),
 }
 
 
@@ -87,7 +93,7 @@ def test_documented_endpoints_exist_and_no_extra_api_routes() -> None:
 def test_stub_endpoints_return_not_implemented_with_error_format() -> None:
     client = _client()
     samples: list[tuple[str, str, dict[str, Any] | None]] = [
-        ("GET", "/api/v1/projects", None),
+        ("GET", "/api/v1/scans", None),
         ("POST", "/api/v1/scans", {"project_id": "p", "path": "/", "authorized": True}),
         ("GET", "/api/v1/reports/123/download", None),
     ]
