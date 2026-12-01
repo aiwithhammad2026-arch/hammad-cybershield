@@ -24,7 +24,6 @@ export function LoginPage() {
     setIsSubmitting(true);
     try {
       await enterDemo();
-      await refreshSession();
     } catch {
       setError('Unable to enter demo mode.');
     } finally {

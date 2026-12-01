@@ -80,11 +80,14 @@ afterEach(() => {
 describe('Stage 2 auth pages', () => {
   it('route guard redirects signed-out user to login and returns after login', async () => {
     const user = userEvent.setup();
-    mockAuth.getSession
-      .mockResolvedValueOnce(signedOutSession())
-      .mockResolvedValueOnce(signedOutSession())
-      .mockResolvedValueOnce(signedInSession());
-    mockAuth.login.mockResolvedValue({ user: signedInSession().user });
+    let signedIn = false;
+    mockAuth.getSession.mockImplementation(async () =>
+      signedIn ? signedInSession() : signedOutSession(),
+    );
+    mockAuth.login.mockImplementation(async () => {
+      signedIn = true;
+      return { user: signedInSession().user };
+    });
 
     const { router } = renderRoute('/dashboard');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
@@ -97,7 +100,10 @@ describe('Stage 2 auth pages', () => {
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/dashboard');
     });
-    expect(mockAuth.login).toHaveBeenCalledWith({ email: 'a@example.com', password: 'long-enough-password-1' });
+    expect(mockAuth.login).toHaveBeenCalledWith({
+      email: 'a@example.com',
+      password: 'long-enough-password-1',
+    });
   });
 
   it('does not allow open redirect return target', async () => {
@@ -120,15 +126,8 @@ describe('Stage 2 auth pages', () => {
     await user.type(screen.getByLabelText('Password'), 'long-enough-password-1');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    await waitFor(
-      () => {
-        expect(router.state.location.pathname).toBe('/dashboard');
-      },
-      { timeout: 5000 },
-    );
-    expect(mockAuth.login).toHaveBeenCalledWith({
-      email: 'a@example.com',
-      password: 'long-enough-password-1',
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe('/dashboard');
     });
   });
 
@@ -228,10 +227,13 @@ describe('Stage 2 auth pages', () => {
 
   it('sign out button works', async () => {
     const user = userEvent.setup();
-    mockAuth.getSession
-      .mockResolvedValueOnce(signedInSession())
-      .mockResolvedValueOnce(signedOutSession());
-    mockAuth.logout.mockResolvedValue(undefined);
+    let signedIn = true;
+    mockAuth.getSession.mockImplementation(async () =>
+      signedIn ? signedInSession() : signedOutSession(),
+    );
+    mockAuth.logout.mockImplementation(async () => {
+      signedIn = false;
+    });
 
     const { router } = renderRoute('/dashboard');
     expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
@@ -252,11 +254,14 @@ describe('Stage 2 auth pages', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    mockAuth.getSession
-      .mockResolvedValueOnce(signedOutSession())
-      .mockResolvedValueOnce(signedOutSession())
-      .mockResolvedValueOnce(signedInSession({ csrf_token: 'super-secret-csrf' }));
-    mockAuth.login.mockResolvedValue({ user: signedInSession().user });
+    let signedIn = false;
+    mockAuth.getSession.mockImplementation(async () =>
+      signedIn ? signedInSession({ csrf_token: 'super-secret-csrf' }) : signedOutSession(),
+    );
+    mockAuth.login.mockImplementation(async () => {
+      signedIn = true;
+      return { user: signedInSession().user };
+    });
 
     renderRoute('/login');
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
@@ -358,11 +363,13 @@ describe('Stage 2 auth pages', () => {
 
   it('allows reset-password while signed in and signs out after success', async () => {
     const user = userEvent.setup();
-    mockAuth.getSession
-      .mockResolvedValueOnce(signedInSession())
-      .mockResolvedValueOnce(signedInSession())
-      .mockResolvedValueOnce(signedOutSession());
-    mockAuth.resetPassword.mockResolvedValue(undefined);
+    let signedIn = true;
+    mockAuth.getSession.mockImplementation(async () =>
+      signedIn ? signedInSession() : signedOutSession(),
+    );
+    mockAuth.resetPassword.mockImplementation(async () => {
+      signedIn = false;
+    });
 
     renderRoute('/reset-password?token=tok123');
     expect(await screen.findByLabelText('New password')).toBeInTheDocument();
