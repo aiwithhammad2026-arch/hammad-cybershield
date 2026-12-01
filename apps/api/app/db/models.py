@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -129,6 +129,13 @@ class Scan(Base):
             name="ck_scans_status",
         ),
         CheckConstraint("progress BETWEEN 0 AND 100", name="ck_scans_progress"),
+        Index(
+            "one_active_scan",
+            "project_id",
+            unique=True,
+            sqlite_where=text("status IN ('queued','running')"),
+        ),
+        Index("scans_queue", "status", "created_at"),
     )
 
 

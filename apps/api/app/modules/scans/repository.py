@@ -134,9 +134,12 @@ async def cancel_scan_if_queued(db: AsyncSession, *, scan_id: str, owner_id: str
         {"now": now, "id": scan_id, "owner_id": owner_id},
     )
     row = result.first()
+    scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
+    if scan is not None:
+        await db.refresh(scan)
     if not row:
-        return await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
-    return await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
+        return scan
+    return scan
 
 
 async def request_cancel_running(db: AsyncSession, *, scan_id: str, owner_id: str) -> Scan | None:
@@ -154,9 +157,12 @@ async def request_cancel_running(db: AsyncSession, *, scan_id: str, owner_id: st
         {"id": scan_id, "owner_id": owner_id},
     )
     row = result.first()
+    scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
+    if scan is not None:
+        await db.refresh(scan)
     if not row:
-        return await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
-    return await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
+        return scan
+    return scan
 
 
 async def finalize_scan_if_running(

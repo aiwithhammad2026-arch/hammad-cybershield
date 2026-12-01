@@ -60,6 +60,7 @@ async def list_scans(
     response_model=ScanResponse,
     responses={
         401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
         404: {"model": ErrorResponse},
         409: {"model": ErrorResponse},
         429: {"model": ErrorResponse},

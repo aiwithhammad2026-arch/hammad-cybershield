@@ -244,6 +244,13 @@ def test_scan_path_validation_and_authorized_true() -> None:
         "/has\x00null",
         "/has\x1fcontrol",
         "/has\x7fdel",
+        "/has%00null",
+        "/has%00",
+        "/zero\u200bwidth",
+        "/bidi\u202eoverride",
+        "/line\u2028sep",
+        "/para\u2029sep",
+        "/private\ue000use",
     ]
     for path in bad_paths:
         with pytest.raises(ValidationError, match="path"):

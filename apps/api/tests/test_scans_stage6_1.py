@@ -92,17 +92,33 @@ async def test_claim_respects_two_running_limit() -> None:
     session_local = get_session_local()
     async with session_local() as db:
         await _seed_user_project(db)
-        # create 2 running and 1 queued
         now = _utc_now()
-        for i, status in enumerate(["running", "running", "queued"]):
+        # two running scans on different projects + one queued scan
+        for i in (2, 3):
+            await db.execute(
+                text(
+                    """
+                    INSERT INTO projects (id, owner_id, name, domain, verification_token, created_at, verified_at)
+                    VALUES (:id, 'u1', :name, :domain, :tok, :now, :now)
+                    """
+                ),
+                {
+                    "id": f"p{i}",
+                    "name": f"Proj{i}",
+                    "domain": f"p{i}.example.com",
+                    "tok": f"tok{i}",
+                    "now": now,
+                },
+            )
+        for i, (pid, status) in enumerate([("p1", "running"), ("p2", "running"), ("p3", "queued")]):
             await db.execute(
                 text(
                     """
                     INSERT INTO scans (id, project_id, path, status, progress, cancel_requested, authorized_at, created_at, heartbeat_at)
-                    VALUES (:id, 'p1', '/', :status, 0, 0, :now, :now, :now)
+                    VALUES (:id, :pid, '/', :status, 0, 0, :now, :now, :now)
                     """
                 ),
-                {"id": f"s{i}", "status": status, "now": now},
+                {"id": f"s{i}", "pid": pid, "status": status, "now": now},
             )
         await db.commit()
 

@@ -84,7 +84,7 @@ async def create_scan(
     if project is None:
         raise ServiceError(404, "NOT_FOUND", "Not found.")
     if not project.verified_at:
-        raise ServiceError(409, "PROJECT_NOT_VERIFIED", "Project domain is not verified.")
+        raise ServiceError(403, "DOMAIN_NOT_VERIFIED", "Verify this domain first.")
     if not authorized:
         raise ServiceError(422, "VALIDATION_ERROR", "Authorization is required.")
 
@@ -181,40 +181,61 @@ async def get_scan(db: AsyncSession, *, request: Request, scan_id: str) -> dict[
 
 async def cancel_scan(db: AsyncSession, *, request: Request, scan_id: str) -> dict[str, object]:
     session = await require_current_session(db, request)
-    user = session.user
-    scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=user.id)
+    user_id = session.user.id
+    client_ip = _client_ip(request)
+
+    scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=user_id)
     if scan is None:
         raise ServiceError(404, "NOT_FOUND", "Not found.")
 
     if scan.status == "queued":
-        updated = await repository.cancel_scan_if_queued(db, scan_id=scan_id, owner_id=user.id)
+        updated = await repository.cancel_scan_if_queued(
+            db, scan_id=scan_id, owner_id=user_id
+        )
         if updated is not None and updated.status == "cancelled":
             await create_audit_log(
                 db,
-                user_id=user.id,
+                user_id=user_id,
                 action="scan.cancel",
                 target=scan_id,
-                ip=_client_ip(request),
+                ip=client_ip,
             )
             await db.commit()
-            return scan_to_response(updated)
+            refreshed = await get_scan_by_id_for_owner(
+                db, scan_id=scan_id, owner_id=user_id
+            )
+            if refreshed is None:
+                raise ServiceError(404, "NOT_FOUND", "Not found.")
+            return scan_to_response(refreshed)
+        # scan may have changed state between read and atomic cancel
         await db.rollback()
-        scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=user.id)
+        scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=user_id)
         if scan is None:
             raise ServiceError(404, "NOT_FOUND", "Not found.")
 
     if scan.status == "running":
-        updated = await repository.request_cancel_running(db, scan_id=scan_id, owner_id=user.id)
-        if updated is not None:
+        updated = await repository.request_cancel_running(
+            db, scan_id=scan_id, owner_id=user_id
+        )
+        if updated is not None and updated.cancel_requested:
             await create_audit_log(
                 db,
-                user_id=user.id,
+                user_id=user_id,
                 action="scan.cancel_requested",
                 target=scan_id,
-                ip=_client_ip(request),
+                ip=client_ip,
             )
             await db.commit()
-            return scan_to_response(updated)
+            refreshed = await get_scan_by_id_for_owner(
+                db, scan_id=scan_id, owner_id=user_id
+            )
+            if refreshed is None:
+                raise ServiceError(404, "NOT_FOUND", "Not found.")
+            return scan_to_response(refreshed)
+        await db.rollback()
+        scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=user_id)
+        if scan is None:
+            raise ServiceError(404, "NOT_FOUND", "Not found.")
 
     if scan.status in {"completed", "failed", "cancelled"}:
         return scan_to_response(scan)

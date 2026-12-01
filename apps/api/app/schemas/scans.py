@@ -1,6 +1,10 @@
+import unicodedata
+
 from pydantic import Field, field_validator
 
 from app.schemas.common import PaginatedResponse, StrictModel
+
+_DISALLOWED_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
 
 
 def validate_scan_path(value: str) -> str:
@@ -8,10 +12,10 @@ def validate_scan_path(value: str) -> str:
         raise ValueError("Path must start with '/'.")
     if len(value) > 512:
         raise ValueError("Path must be at most 512 characters.")
-    if any(ch.isspace() for ch in value):
-        raise ValueError("Path must not contain spaces.")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
-        raise ValueError("Path must not contain control characters.")
+    if "%00" in value.lower():
+        raise ValueError("Path must not contain null encoding.")
+    if any(ch.isspace() or unicodedata.category(ch) in _DISALLOWED_CATEGORIES for ch in value):
+        raise ValueError("Path must not contain control or invisible characters.")
     if value.startswith("//"):
         raise ValueError("Path must not start with '//'.")
     if "\\" in value:
