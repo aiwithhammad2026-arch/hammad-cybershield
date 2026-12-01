@@ -1,12 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { login } from '../../api/auth';
 import { isApiError } from '../../api/client';
 import { IS_MOCK } from '../../api/env';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { PageHeader } from '../../components/ui/page-header';
-import { sanitizeReturnTo } from '../../lib/return-to';
 import { useSession } from '../../lib/session';
 import { SessionLoadError } from '../../components/auth/session-error';
 
@@ -14,10 +13,6 @@ const NEUTRAL_LOGIN_ERROR = 'Invalid email or password.';
 
 export function LoginPage() {
   const { enterDemo, session, isError, refreshSession } = useSession();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const from =
-    sanitizeReturnTo((location.state as { from?: unknown } | null)?.from) ?? '/dashboard';
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -29,7 +24,7 @@ export function LoginPage() {
     setIsSubmitting(true);
     try {
       await enterDemo();
-      navigate(from, { replace: true });
+      await refreshSession();
     } catch {
       setError('Unable to enter demo mode.');
     } finally {
@@ -44,7 +39,6 @@ export function LoginPage() {
     try {
       await login({ email, password });
       await refreshSession();
-      navigate(from, { replace: true });
     } catch (err) {
       if (isApiError(err)) {
         if (err.status === 429) {

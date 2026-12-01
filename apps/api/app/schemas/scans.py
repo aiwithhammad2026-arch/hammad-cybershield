@@ -8,13 +8,16 @@ def validate_scan_path(value: str) -> str:
         raise ValueError("Path must start with '/'.")
     if len(value) > 512:
         raise ValueError("Path must be at most 512 characters.")
+    if any(ch.isspace() for ch in value):
+        raise ValueError("Path must not contain spaces.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise ValueError("Path must not contain control characters.")
     if value.startswith("//"):
         raise ValueError("Path must not start with '//'.")
     if "\\" in value:
         raise ValueError("Path must not contain backslashes.")
     if "://" in value or "?" in value or "#" in value:
         raise ValueError("Path must not contain scheme, host, query, or fragment.")
-    # Disallow any host-like // inside path as extra safety
     if "//" in value:
         raise ValueError("Path must not contain '//'.")
     return value

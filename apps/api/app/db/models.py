@@ -104,3 +104,103 @@ class Project(Base):
     created_at: Mapped[str] = mapped_column(String, nullable=False, default=utc_now_iso)
 
     __table_args__ = (UniqueConstraint("owner_id", "domain", name="uq_projects_owner_domain"),)
+
+class Scan(Base):
+    __tablename__ = "scans"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    path: Mapped[str] = mapped_column(String, nullable=False, default="/")
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    progress: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cancel_requested: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    authorized_at: Mapped[str] = mapped_column(String, nullable=False)
+    error_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String, nullable=False, default=utc_now_iso)
+    started_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    heartbeat_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    finished_at: Mapped[str | None] = mapped_column(String, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued','running','completed','failed','cancelled')",
+            name="ck_scans_status",
+        ),
+        CheckConstraint("progress BETWEEN 0 AND 100", name="ck_scans_progress"),
+    )
+
+
+class ScanCheck(Base):
+    __tablename__ = "scan_checks"
+
+    scan_id: Mapped[str] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
+    )
+    check_id: Mapped[str] = mapped_column(String, primary_key=True)
+    outcome: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('passed','failed','skipped','error')",
+            name="ck_scan_checks_outcome",
+        ),
+    )
+
+
+class Finding(Base):
+    __tablename__ = "findings"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    project_id: Mapped[str] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    check_id: Mapped[str] = mapped_column(String, nullable=False)
+    endpoint: Mapped[str] = mapped_column(String, nullable=False)
+    subject: Mapped[str] = mapped_column(String, nullable=False, default="")
+    category: Mapped[str] = mapped_column(String, nullable=False)
+    severity: Mapped[str] = mapped_column(String, nullable=False)
+    confidence: Mapped[str] = mapped_column(String, nullable=False)
+    status: Mapped[str] = mapped_column(String, nullable=False, default="open")
+    status_reason: Mapped[str | None] = mapped_column(String, nullable=True)
+    first_seen_at: Mapped[str] = mapped_column(String, nullable=False)
+    last_seen_at: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "check_id",
+            "endpoint",
+            "subject",
+            name="uq_finding_identity",
+        ),
+        CheckConstraint(
+            "category IN ('tls','headers','cookies','disclosure')",
+            name="ck_findings_category",
+        ),
+        CheckConstraint(
+            "severity IN ('critical','high','medium','low','info')",
+            name="ck_findings_severity",
+        ),
+        CheckConstraint(
+            "confidence IN ('high','medium','low')",
+            name="ck_findings_confidence",
+        ),
+        CheckConstraint(
+            "status IN ('open','resolved','false_positive','accepted_risk')",
+            name="ck_findings_status",
+        ),
+    )
+
+
+class FindingOccurrence(Base):
+    __tablename__ = "finding_occurrences"
+
+    finding_id: Mapped[str] = mapped_column(
+        ForeignKey("findings.id", ondelete="CASCADE"), primary_key=True
+    )
+    scan_id: Mapped[str] = mapped_column(
+        ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
+    )
+    evidence: Mapped[str] = mapped_column(Text, nullable=False)

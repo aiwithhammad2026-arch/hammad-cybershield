@@ -102,11 +102,14 @@ describe('Stage 2 auth pages', () => {
 
   it('does not allow open redirect return target', async () => {
     const user = userEvent.setup();
-    mockAuth.getSession
-      .mockResolvedValueOnce(signedOutSession())
-      .mockResolvedValueOnce(signedOutSession())
-      .mockResolvedValueOnce(signedInSession());
-    mockAuth.login.mockResolvedValue({ user: signedInSession().user });
+    let signedIn = false;
+    mockAuth.getSession.mockImplementation(async () =>
+      signedIn ? signedInSession() : signedOutSession(),
+    );
+    mockAuth.login.mockImplementation(async () => {
+      signedIn = true;
+      return { user: signedInSession().user };
+    });
 
     const { router } = renderRoute('/login', [
       { pathname: '/login', state: { from: 'https://evil.example/phish' } },
@@ -117,8 +120,15 @@ describe('Stage 2 auth pages', () => {
     await user.type(screen.getByLabelText('Password'), 'long-enough-password-1');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    await waitFor(() => {
-      expect(router.state.location.pathname).toBe('/dashboard');
+    await waitFor(
+      () => {
+        expect(router.state.location.pathname).toBe('/dashboard');
+      },
+      { timeout: 5000 },
+    );
+    expect(mockAuth.login).toHaveBeenCalledWith({
+      email: 'a@example.com',
+      password: 'long-enough-password-1',
     });
   });
 

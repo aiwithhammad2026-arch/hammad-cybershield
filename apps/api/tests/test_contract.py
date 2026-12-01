@@ -3,9 +3,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.main import create_app
+from app.schemas.scans import ScanCreateRequest, validate_scan_path
 
 DOCUMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("GET", "/api/v1/health"),
@@ -67,6 +70,10 @@ IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("PATCH", "/api/v1/projects/{project_id}"),
     ("DELETE", "/api/v1/projects/{project_id}"),
     ("POST", "/api/v1/projects/{project_id}/verify"),
+    ("GET", "/api/v1/scans"),
+    ("POST", "/api/v1/scans"),
+    ("GET", "/api/v1/scans/{scan_id}"),
+    ("POST", "/api/v1/scans/{scan_id}/cancel"),
 }
 
 
@@ -93,9 +100,8 @@ def test_documented_endpoints_exist_and_no_extra_api_routes() -> None:
 def test_stub_endpoints_return_not_implemented_with_error_format() -> None:
     client = _client()
     samples: list[tuple[str, str, dict[str, Any] | None]] = [
-        ("GET", "/api/v1/scans", None),
-        ("POST", "/api/v1/scans", {"project_id": "p", "path": "/", "authorized": True}),
         ("GET", "/api/v1/reports/123/download", None),
+        ("GET", "/api/v1/notifications", None),
     ]
     for method, path, body in samples:
         response = client.request(method, path, json=body)
@@ -219,8 +225,11 @@ def test_documented_limits_and_validation_rules() -> None:
 
 
 def test_scan_path_validation_and_authorized_true() -> None:
-    client = _client()
-    base = {"project_id": "p1", "authorized": True, "path": "/"}
+    base = {"project_id": "p1", "path": "/", "authorized": True}
+
+    ok = ScanCreateRequest.model_validate(base)
+    assert ok.path == "/"
+
     bad_paths = [
         "no-slash",
         "/ok?query=1",
@@ -228,32 +237,35 @@ def test_scan_path_validation_and_authorized_true() -> None:
         "https://evil.com/path",
         "//evil.com",
         "/a\\b",
-        "/",
+        "/has space",
+        "/has\tspace",
+        "/has\nnewline",
+        "/has\rreturn",
+        "/has\x00null",
+        "/has\x1fcontrol",
+        "/has\x7fdel",
     ]
-    # valid "/" should not be rejected for path itself (it will be 501 stub)
-    ok = client.post("/api/v1/scans", json=base)
-    assert ok.status_code == 501
-
-    for path in bad_paths[:-1]:
-        r = client.post("/api/v1/scans", json={**base, "path": path})
-        assert r.status_code == 422, path
+    for path in bad_paths:
+        with pytest.raises(ValidationError, match="path"):
+            ScanCreateRequest.model_validate({**base, "path": path})
 
     # authorized must be true
-    r = client.post("/api/v1/scans", json={"project_id": "p1", "path": "/", "authorized": False})
-    assert r.status_code == 422
+    with pytest.raises(ValidationError, match="authorized"):
+        ScanCreateRequest.model_validate({"project_id": "p1", "path": "/", "authorized": False})
 
 
 def test_scan_path_length_limit() -> None:
-    client = _client()
     base = {"project_id": "p1", "authorized": True}
     path_512 = "/" + "a" * 511
     path_513 = "/" + "a" * 512
 
-    ok = client.post("/api/v1/scans", json={**base, "path": path_512})
-    assert ok.status_code == 501
+    ok = ScanCreateRequest.model_validate({**base, "path": path_512})
+    assert ok.path == path_512
 
-    too_long = client.post("/api/v1/scans", json={**base, "path": path_513})
-    assert too_long.status_code == 422
+    with pytest.raises(ValidationError, match="path"):
+        ScanCreateRequest.model_validate({**base, "path": path_513})
+
+    assert validate_scan_path("/") == "/"
 
 
 def test_every_stub_returns_501_not_implemented() -> None:
@@ -268,10 +280,6 @@ def test_every_stub_returns_501_not_implemented() -> None:
         ("PATCH", "/api/v1/projects/{project_id}"): {"name": "P2"},
         ("DELETE", "/api/v1/projects/{project_id}"): None,
         ("POST", "/api/v1/projects/{project_id}/verify"): {"method": "dns"},
-        ("GET", "/api/v1/scans"): None,
-        ("POST", "/api/v1/scans"): {"project_id": "p1", "path": "/", "authorized": True},
-        ("GET", "/api/v1/scans/{scan_id}"): None,
-        ("POST", "/api/v1/scans/{scan_id}/cancel"): None,
         ("GET", "/api/v1/findings"): None,
         ("GET", "/api/v1/findings/{finding_id}"): None,
         ("PATCH", "/api/v1/findings/{finding_id}"): {"status": "open"},
