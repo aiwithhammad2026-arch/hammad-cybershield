@@ -180,7 +180,8 @@ describe('Projects Stage 5', () => {
     await user.clear(nameInput);
     await user.type(nameInput, '   ');
     await user.click(screen.getByRole('button', { name: 'Save name' }));
-    expect(await screen.findByText('This field is required.')).toBeInTheDocument();
+    expect(await screen.findByText('Enter a project name.')).toBeInTheDocument();
+    expect(mockProjects.updateProject).not.toHaveBeenCalled();
 
     mockProjects.updateProject.mockResolvedValue({ ...project, name: 'Renamed' });
     await user.clear(nameInput);
@@ -215,9 +216,9 @@ describe('Projects Stage 5', () => {
     expect(screen.getByText('https://example.com/.well-known/cybershield.txt')).toBeInTheDocument();
     // token shown separately for file contents
     expect(screen.getAllByText('tok123').length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: 'Copy DNS TXT value' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy verification file URL' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy verification token' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy value' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy URL' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy token' })).toBeInTheDocument();
   });
 
   it('shows verified:false message and 429 wait time', async () => {
@@ -239,5 +240,35 @@ describe('Projects Stage 5', () => {
     mockProjects.getProject.mockRejectedValue(new ApiError({ status: 404, code: 'NOT_FOUND', message: 'Not found.' }));
     renderRoute('/projects/missing');
     expect(await screen.findByText('Project not found.')).toBeInTheDocument();
+  });
+
+  it('shows plain messages for empty or spaces-only create fields', async () => {
+    const user = userEvent.setup();
+    mockProjects.listProjects.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20 });
+    renderRoute('/projects');
+    await screen.findByRole('heading', { name: 'Projects' });
+
+    await user.type(screen.getByLabelText('Project name'), '   ');
+    await user.type(screen.getByLabelText('Domain'), '   ');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
+
+    expect(await screen.findByText('Enter a project name.')).toBeInTheDocument();
+    expect(screen.getByText('Enter a domain.')).toBeInTheDocument();
+    expect(mockProjects.createProject).not.toHaveBeenCalled();
+  });
+
+  it('shows plain message for empty or spaces-only rename', async () => {
+    const user = userEvent.setup();
+    mockProjects.getProject.mockResolvedValue({ project, trend: [] });
+    renderRoute('/projects/p1');
+    await screen.findByRole('heading', { name: 'My Site' });
+
+    const nameInput = screen.getByLabelText('Project name');
+    await user.clear(nameInput);
+    await user.type(nameInput, '   ');
+    await user.click(screen.getByRole('button', { name: 'Save name' }));
+
+    expect(await screen.findByText('Enter a project name.')).toBeInTheDocument();
+    expect(mockProjects.updateProject).not.toHaveBeenCalled();
   });
 });

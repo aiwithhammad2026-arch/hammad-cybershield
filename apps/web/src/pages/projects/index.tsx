@@ -71,8 +71,14 @@ export function ProjectsPage() {
   function onCreateSubmit(e: FormEvent) {
     e.preventDefault();
     setFormError(null);
-    setFieldErrors({});
-    createMutation.mutate({ name: name.trim(), domain: domain.trim() });
+    const nextErrors: Record<string, string> = {};
+    const trimmedName = name.trim();
+    const trimmedDomain = domain.trim();
+    if (!trimmedName) nextErrors.name = 'Enter a project name.';
+    if (!trimmedDomain) nextErrors.domain = 'Enter a domain.';
+    setFieldErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0) return;
+    createMutation.mutate({ name: trimmedName, domain: trimmedDomain });
   }
 
   const items = query.data?.items ?? [];

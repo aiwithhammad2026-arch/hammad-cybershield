@@ -28,7 +28,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   }
   return (
     <Button type="button" variant="secondary" onClick={() => void onCopy()} aria-label={label}>
-      {copied ? 'Copied' : 'Copy'}
+      {copied ? 'Copied' : label}
     </Button>
   );
 }
@@ -124,8 +124,13 @@ export function ProjectDetailPage() {
   function onRenameSubmit(e: FormEvent) {
     e.preventDefault();
     setRenameError(null);
+    const trimmedName = currentName.trim();
+    if (!trimmedName) {
+      setRenameFieldError('Enter a project name.');
+      return;
+    }
     setRenameFieldError(null);
-    renameMutation.mutate(currentName.trim());
+    renameMutation.mutate(trimmedName);
   }
 
   function onDelete() {
@@ -209,7 +214,7 @@ export function ProjectDetailPage() {
             <p className="text-sm text-[var(--text-muted)]">Add a <strong>TXT</strong> record on the exact domain with this value:</p>
             <div className="rounded-[6px] bg-[var(--bg-secondary)] p-3 text-sm break-all font-mono" aria-label="DNS TXT value">{dnsValue}</div>
             <div className="flex flex-wrap gap-2">
-              <CopyButton value={dnsValue} label="Copy DNS TXT value" />
+              <CopyButton value={dnsValue} label="Copy value" />
               <Button type="button" variant="secondary" onClick={() => { setVerifyMessage(null); verifyMutation.mutate({ method: 'dns' }); }} disabled={busy || !token}>
                 {verifyMutation.isPending ? 'Checking...' : 'Verify with DNS'}
               </Button>
@@ -223,8 +228,8 @@ export function ProjectDetailPage() {
             <p className="text-sm text-[var(--text-muted)]">File contents (only the token):</p>
             <div className="rounded-[6px] bg-[var(--bg-secondary)] p-3 text-sm break-all font-mono" aria-label="Verification token">{token}</div>
             <div className="flex flex-wrap gap-2">
-              <CopyButton value={fileUrl} label="Copy verification file URL" />
-              <CopyButton value={token} label="Copy verification token" />
+              <CopyButton value={fileUrl} label="Copy URL" />
+              <CopyButton value={token} label="Copy token" />
               <Button type="button" variant="secondary" onClick={() => { setVerifyMessage(null); verifyMutation.mutate({ method: 'file' }); }} disabled={busy || !token}>
                 {verifyMutation.isPending ? 'Checking...' : 'Verify with file'}
               </Button>
