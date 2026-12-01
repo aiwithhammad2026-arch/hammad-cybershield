@@ -194,14 +194,14 @@ class _FixedPortBackend:
         self._pinned_ip = pinned_ip
         self._pinned_port = pinned_port
 
-    async def connect_tcp(
+    async def connect_tcp(  # type: ignore[no-untyped-def]
         self,
         host: str,
         port: int,
         timeout: float | None = None,
         local_address: str | None = None,
         socket_options=None,
-    ):  # type: ignore[no-untyped-def]
+    ):
         return await self._backend.connect_tcp(  # type: ignore[attr-defined]
             self._pinned_ip,
             self._pinned_port,
@@ -210,9 +210,9 @@ class _FixedPortBackend:
             socket_options=socket_options,
         )
 
-    async def connect_unix_socket(
+    async def connect_unix_socket(  # type: ignore[no-untyped-def]
         self, path: str, timeout: float | None = None, socket_options=None
-    ):  # type: ignore[no-untyped-def]
+    ):
         raise RuntimeError("not used")
 
     async def sleep(self, seconds: float) -> None:
