@@ -16,6 +16,7 @@ import pytest
 
 from app.scanner.client import (
     MAX_REQUESTS_PER_CLIENT,
+    TOTAL_DEADLINE,
     SafeClient,
     SafeRequestError,
     SafeTargetError,
@@ -1125,3 +1126,62 @@ async def test_tls_probe_counts_as_request_budget() -> None:
         assert res.ok is False
     with pytest.raises(SafeRequestError):
         await client.probe_tls("example.com")
+
+
+@pytest.mark.asyncio
+async def test_tls_probe_stalling_handshake_times_out_per_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.scanner.client as sc
+
+    monkeypatch.setattr(sc, "TLS_HANDSHAKE_TIMEOUT", 0.2)
+
+    # Stalling TLS server: accepts TCP, never completes handshake.
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+    port = srv.getsockname()[1]
+    stop = threading.Event()
+
+    def serve() -> None:
+        srv.settimeout(0.5)
+        conns = []
+        while not stop.is_set():
+            try:
+                conn, _ = srv.accept()
+                conns.append(conn)
+                # do nothing - stall handshake
+            except Exception:  # noqa: S112
+                continue
+        for c in conns:
+            try:
+                c.close()
+            except Exception:  # noqa: S110
+                pass
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34", "93.184.216.35", "93.184.216.36"]),
+            tls_port=port,
+            tls_connect_ip="127.0.0.1",
+        )
+        deadline_before = client._deadline
+        started = time.monotonic()
+        result = await client.probe_tls("example.com")
+        elapsed = time.monotonic() - started
+        assert result.ok is False
+        assert result.error_category == "timeout"
+        # ~0.2s per IP, 3 IPs => should be well under 2s
+        assert elapsed < 2.0
+        # scan deadline should still have most of its time left
+        remaining = client._deadline - time.monotonic()
+        assert remaining > (TOTAL_DEADLINE - 5.0)
+        assert client._deadline == deadline_before
+    finally:
+        stop.set()
+        try:
+            srv.close()
+        except Exception:  # noqa: S110
+            pass
+        t.join(timeout=1)

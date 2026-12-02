@@ -36,12 +36,17 @@ CONNECT_TIMEOUT = 5.0
 READ_TIMEOUT = 10.0
 TOTAL_DEADLINE = 60.0
 DNS_TIMEOUT = 5.0
+TLS_HANDSHAKE_TIMEOUT = 5.0
 
-# Worst-case request count per scan (documented for Stage 6.3 engine planning):
-# 1 re-verification request + 1 shared HTTPS page fetch + 1 HTTP no-follow request
-# (TLS-003) + 1 security.txt request = 4 HTTP requests, plus 1 TLS handshake probe
-# counted as one request-unit in the 60s/budget accounting. Total budget remains
-# MAX_REQUESTS_PER_CLIENT=10 and a single TOTAL_DEADLINE=60s per SafeClient/scan.
+# Worst-case request count per scan (Stage 6.3 engine planning; redirects count as requests):
+# - re-verification file fetch: 1 request + up to 3 redirects = 4
+# - shared HTTPS page fetch (headers/cookies/INF-001): 1
+# - HTTP no-follow request (TLS-003): 1
+# - security.txt fetch (INF-002): 1
+# - TLS handshake probe (TLS-001): 1 request-unit
+# Worst case = 8 request-units, within MAX_REQUESTS_PER_CLIENT=10 and a single
+# TOTAL_DEADLINE=60s per SafeClient/scan. When the budget runs out, the engine must
+# report remaining checks as "error" or "skipped", never as findings.
 
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.ASCII)
 
@@ -56,6 +61,10 @@ class SafeTargetError(SafeClientError):
 
 class SafeRequestError(SafeClientError):
     """Request failed or exceeded a safety limit."""
+
+    def __init__(self, message: str, *, fallback_ip: bool = False) -> None:
+        super().__init__(message)
+        self.fallback_ip = fallback_ip
 
 
 class Resolver(Protocol):
@@ -535,8 +544,9 @@ class SafeClient:
             if self._tls_context_factory is not None
             else ssl.create_default_context()
         )
+        attempt_timeout = min(remaining, TLS_HANDSHAKE_TIMEOUT)
         try:
-            async with asyncio.timeout(remaining):
+            async with asyncio.timeout(attempt_timeout):
                 connect_ip = self._tls_connect_ip or ip
                 reader, writer = await asyncio.open_connection(
                     host=connect_ip,
@@ -742,20 +752,23 @@ class SafeClient:
                 except SafeClientError:
                     raise
                 except (httpx2.TimeoutException, TimeoutError) as exc:
-                    raise SafeRequestError("Target request timed out.") from exc
+                    raise SafeRequestError("Target request timed out.", fallback_ip=True) from exc
                 except httpx2.HTTPError as exc:
-                    raise SafeRequestError("Target request failed.") from exc
+                    raise SafeRequestError("Target request failed.", fallback_ip=True) from exc
                 except Exception as exc:
                     # httpcore2/httpx2 transport errors and other network failures.
                     name = exc.__class__.__name__
                     if "Timeout" in name:
-                        raise SafeRequestError("Target request timed out.") from exc
-                    raise SafeRequestError("Target request failed.") from exc
+                        raise SafeRequestError(
+                            "Target request timed out.", fallback_ip=True
+                        ) from exc
+                    raise SafeRequestError(
+                        "Target request failed.", fallback_ip=True
+                    ) from exc
 
 
 def _is_ip_fallback_error(exc: SafeRequestError) -> bool:
-    msg = str(exc)
-    return msg in {"Target request timed out.", "Target request failed."}
+    return exc.fallback_ip
 
 
 def _tls_issuer_name(cert: dict[str, object] | None) -> str | None:
