@@ -60,9 +60,29 @@ class ScanResponse(StrictModel):
     heartbeat_at: str | None = None
 
 
+class ScanCheckResponse(StrictModel):
+    check_id: str
+    outcome: str
+
+
+class ScanFindingResponse(StrictModel):
+    id: str
+    project_id: str
+    check_id: str
+    endpoint: str
+    subject: str
+    category: str
+    severity: str
+    confidence: str
+    status: str
+    first_seen_at: str
+    last_seen_at: str
+    evidence: str
+
+
 class ScanDetailResponse(ScanResponse):
-    checks: list[dict[str, object]] = Field(default_factory=list)
-    findings: list[dict[str, object]] = Field(default_factory=list)
+    checks: list[ScanCheckResponse] = Field(default_factory=list)
+    findings: list[ScanFindingResponse] = Field(default_factory=list)
 
 
 class ScanListResponse(PaginatedResponse[ScanResponse]):

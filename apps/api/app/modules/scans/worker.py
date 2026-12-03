@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.session import get_engine, get_session_local
 from app.modules.scans import repository
+from app.scanner.engine import ScanRunHooks, run_scan
 
 logger = logging.getLogger(__name__)
 
@@ -15,21 +16,18 @@ HEARTBEAT_INTERVAL_SECONDS = 10.0
 MAX_CONCURRENT_SCANS = 2
 
 
-async def _mark_project_deleted(db: AsyncSession, scan_id: str) -> None:
-    await repository.finalize_scan_if_running(
-        db,
-        scan_id=scan_id,
-        status="failed",
-        progress=100,
-        error_code="PROJECT_DELETED",
-    )
-
-
-async def execute_scan(scan_id: str, session_local: async_sessionmaker[AsyncSession]) -> None:
-    """Execute a claimed scan. Stage 6.1 skeleton: no checks yet."""
+async def execute_scan(
+    scan_id: str,
+    session_local: async_sessionmaker[AsyncSession],
+    *,
+    hooks: ScanRunHooks | None = None,
+) -> None:
+    """Execute a claimed scan."""
     async with session_local() as db:
         scan = await repository.get_scan_by_id(db, scan_id)
         if scan is None:
+            return
+        if scan.status != "running":
             return
         if scan.cancel_requested:
             await repository.finalize_scan_if_running(
@@ -38,20 +36,16 @@ async def execute_scan(scan_id: str, session_local: async_sessionmaker[AsyncSess
             await db.commit()
             return
         if not await repository.project_exists(db, scan.project_id):
-            await _mark_project_deleted(db, scan_id)
+            await repository.finalize_scan_if_running(
+                db,
+                scan_id=scan_id,
+                status="failed",
+                progress=100,
+                error_code="PROJECT_DELETED",
+            )
             await db.commit()
             return
-        # Stage 6.3 will add re-verification and checks here.
-        # For now, keep scan running briefly as a no-op placeholder is not desired;
-        # mark as failed with explicit code until scanner is implemented.
-        await repository.finalize_scan_if_running(
-            db,
-            scan_id=scan_id,
-            status="failed",
-            progress=100,
-            error_code="SCAN_NOT_IMPLEMENTED",
-        )
-        await db.commit()
+    await run_scan(scan_id, session_local, hooks=hooks)
 
 
 async def _heartbeat_loop(
@@ -69,11 +63,16 @@ async def _heartbeat_loop(
             await db.commit()
 
 
-async def _run_one(scan_id: str, session_local: async_sessionmaker[AsyncSession]) -> None:
+async def _run_one(
+    scan_id: str,
+    session_local: async_sessionmaker[AsyncSession],
+    *,
+    hooks: ScanRunHooks | None = None,
+) -> None:
     stop = asyncio.Event()
     hb = asyncio.create_task(_heartbeat_loop(scan_id, session_local, stop))
     try:
-        await execute_scan(scan_id, session_local)
+        await execute_scan(scan_id, session_local, hooks=hooks)
     finally:
         stop.set()
         await hb
@@ -89,7 +88,12 @@ async def recover_stale_scans(session_local: async_sessionmaker[AsyncSession]) -
         return count
 
 
-async def worker_loop(*, once: bool = False, poll_interval: float = POLL_INTERVAL_SECONDS) -> None:
+async def worker_loop(
+    *,
+    once: bool = False,
+    poll_interval: float = POLL_INTERVAL_SECONDS,
+    hooks: ScanRunHooks | None = None,
+) -> None:
     get_engine()  # ensure engine initialized
     session_local = get_session_local()
     await recover_stale_scans(session_local)
@@ -118,7 +122,7 @@ async def worker_loop(*, once: bool = False, poll_interval: float = POLL_INTERVA
                     await db.rollback()
             if not scan_id:
                 break
-            task = asyncio.create_task(_run_one(scan_id, session_local))
+            task = asyncio.create_task(_run_one(scan_id, session_local, hooks=hooks))
             active.add(task)
 
         if once and not active:
@@ -140,11 +144,8 @@ async def worker_loop(*, once: bool = False, poll_interval: float = POLL_INTERVA
                 return
             await asyncio.sleep(poll_interval)
 
-
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
-    asyncio.run(worker_loop())
-
-
-if __name__ == "__main__":
-    main()
+    try:
+        asyncio.run(worker_loop())
+    except KeyboardInterrupt:
+        pass

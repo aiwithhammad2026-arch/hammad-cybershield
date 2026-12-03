@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Scan, utc_now_iso
+from app.db.models import Finding, FindingOccurrence, Scan, ScanCheck, utc_now_iso
 
 STALE_HEARTBEAT_SECONDS = 180
 
@@ -133,12 +135,10 @@ async def cancel_scan_if_queued(db: AsyncSession, *, scan_id: str, owner_id: str
         ),
         {"now": now, "id": scan_id, "owner_id": owner_id},
     )
-    row = result.first()
+    _row = result.first()
     scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
     if scan is not None:
         await db.refresh(scan)
-    if not row:
-        return scan
     return scan
 
 
@@ -156,12 +156,10 @@ async def request_cancel_running(db: AsyncSession, *, scan_id: str, owner_id: st
         ),
         {"id": scan_id, "owner_id": owner_id},
     )
-    row = result.first()
+    _row = result.first()
     scan = await get_scan_by_id_for_owner(db, scan_id=scan_id, owner_id=owner_id)
     if scan is not None:
         await db.refresh(scan)
-    if not row:
-        return scan
     return scan
 
 
@@ -218,3 +216,180 @@ async def project_exists(db: AsyncSession, project_id: str) -> bool:
         select(func.count()).select_from(Project).where(Project.id == project_id)
     )
     return int(result.scalar_one()) > 0
+
+
+# --- Stage 6.3b helpers ---
+
+
+async def get_scan_with_project(db: AsyncSession, scan_id: str) -> tuple[Scan, Any] | None:
+    from app.db.models import Project
+
+    result = await db.execute(
+        select(Scan, Project).join(Project, Project.id == Scan.project_id).where(Scan.id == scan_id)
+    )
+    row = result.first()
+    if not row:
+        return None
+    return row[0], row[1]
+
+
+async def is_scan_cancel_requested(db: AsyncSession, scan_id: str) -> bool:
+    result = await db.execute(select(Scan.cancel_requested, Scan.status).where(Scan.id == scan_id))
+    row = result.first()
+    if not row:
+        return True
+    return bool(row[0]) or str(row[1]) != "running"
+
+
+async def update_scan_progress_if_running(db: AsyncSession, *, scan_id: str, progress: int) -> bool:
+    now = utc_now_iso()
+    result = await db.execute(
+        text(
+            """
+            UPDATE scans
+            SET progress = :progress, heartbeat_at = :now
+            WHERE id = :id AND status = 'running'
+            """
+        ),
+        {"progress": progress, "now": now, "id": scan_id},
+    )
+    return bool(getattr(result, "rowcount", 0) or 0)
+
+
+async def upsert_scan_check(db: AsyncSession, *, scan_id: str, check_id: str, outcome: str) -> None:
+    existing = await db.execute(
+        select(ScanCheck).where(ScanCheck.scan_id == scan_id, ScanCheck.check_id == check_id)
+    )
+    row = existing.scalar_one_or_none()
+    if row is None:
+        db.add(ScanCheck(scan_id=scan_id, check_id=check_id, outcome=outcome))
+    else:
+        row.outcome = outcome
+    await db.flush()
+
+
+async def list_scan_checks(db: AsyncSession, scan_id: str) -> list[ScanCheck]:
+    result = await db.execute(
+        select(ScanCheck).where(ScanCheck.scan_id == scan_id).order_by(ScanCheck.check_id.asc())
+    )
+    return list(result.scalars().all())
+
+
+async def record_finding(
+    db: AsyncSession,
+    *,
+    project_id: str,
+    scan_id: str,
+    check_id: str,
+    endpoint: str,
+    subject: str,
+    category: str,
+    severity: str,
+    confidence: str,
+    evidence: str,
+) -> Finding:
+    now = utc_now_iso()
+    result = await db.execute(
+        select(Finding).where(
+            Finding.project_id == project_id,
+            Finding.check_id == check_id,
+            Finding.endpoint == endpoint,
+            Finding.subject == subject,
+        )
+    )
+    finding = result.scalar_one_or_none()
+    if finding is None:
+        finding = Finding(
+            project_id=project_id,
+            check_id=check_id,
+            endpoint=endpoint,
+            subject=subject,
+            category=category,
+            severity=severity,
+            confidence=confidence,
+            status="open",
+            status_reason=None,
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+        db.add(finding)
+        await db.flush()
+    else:
+        finding.last_seen_at = now
+        finding.severity = severity
+        finding.confidence = confidence
+        finding.category = category
+        # reopen if resolved/accepted_risk? "create or reopen" - reopen to open when seen again
+        if finding.status in {"resolved", "accepted_risk"}:
+            finding.status = "open"
+            finding.status_reason = None
+        await db.flush()
+
+    occ = await db.execute(
+        select(FindingOccurrence).where(
+            FindingOccurrence.finding_id == finding.id,
+            FindingOccurrence.scan_id == scan_id,
+        )
+    )
+    occ_row = occ.scalar_one_or_none()
+    if occ_row is None:
+        db.add(FindingOccurrence(finding_id=finding.id, scan_id=scan_id, evidence=evidence))
+    else:
+        occ_row.evidence = evidence
+    await db.flush()
+    return finding
+
+
+async def resolve_findings_for_successful_check(
+    db: AsyncSession,
+    *,
+    project_id: str,
+    check_id: str,
+    endpoint: str,
+    seen_subjects: set[str],
+) -> None:
+    """Resolve open findings for same project+check+endpoint not seen in this check run."""
+    result = await db.execute(
+        select(Finding).where(
+            Finding.project_id == project_id,
+            Finding.check_id == check_id,
+            Finding.endpoint == endpoint,
+            Finding.status == "open",
+        )
+    )
+    for finding in result.scalars().all():
+        if finding.subject not in seen_subjects:
+            finding.status = "resolved"
+            finding.status_reason = "not_observed"
+    await db.flush()
+
+
+async def list_scan_findings(
+    db: AsyncSession, *, scan_id: str, project_id: str
+) -> list[dict[str, object]]:
+    # Return findings that have occurrences for this scan.
+    result = await db.execute(
+        select(Finding, FindingOccurrence.evidence)
+        .join(FindingOccurrence, FindingOccurrence.finding_id == Finding.id)
+        .where(FindingOccurrence.scan_id == scan_id, Finding.project_id == project_id)
+        .order_by(Finding.severity.asc(), Finding.check_id.asc())
+    )
+    items: list[dict[str, object]] = []
+    for finding, evidence in result.all():
+        items.append(
+            {
+                "id": finding.id,
+                "project_id": finding.project_id,
+                "check_id": finding.check_id,
+                "endpoint": finding.endpoint,
+                "subject": finding.subject,
+                "category": finding.category,
+                "severity": finding.severity,
+                "confidence": finding.confidence,
+                "status": finding.status,
+                "first_seen_at": finding.first_seen_at,
+                "last_seen_at": finding.last_seen_at,
+                "evidence": evidence,
+            }
+        )
+    return items

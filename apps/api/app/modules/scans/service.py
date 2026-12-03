@@ -170,8 +170,10 @@ async def get_scan(db: AsyncSession, *, request: Request, scan_id: str) -> dict[
     if scan is None:
         raise ServiceError(404, "NOT_FOUND", "Not found.")
     data = scan_to_response(scan)
-    data["checks"] = []
-    data["findings"] = []
+    checks = await repository.list_scan_checks(db, scan_id)
+    findings = await repository.list_scan_findings(db, scan_id=scan_id, project_id=scan.project_id)
+    data["checks"] = [{"check_id": c.check_id, "outcome": c.outcome} for c in checks]
+    data["findings"] = findings
     return data
 
 

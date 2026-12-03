@@ -1,11 +1,11 @@
-# API Documentation
+﻿# API Documentation
 
 Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's OpenAPI output becomes the exact reference after Phase 2.
 
 ## Conventions
 - **Auth:** session cookie `cs_session`
 - **CSRF/Origin:** every state-changing request checks `Origin` against `APP_URL` and rejects a missing Origin. Signed-in `POST`, `PATCH`, `DELETE` requests also send `X-CSRF-Token`. Signed-out state-changing requests require a JSON content type (empty body allowed). Do not trust `X-Forwarded-*` headers.
-- **Lists:** `?page=1&page_size=20&sort=-created_at&q=` → `{ "items": [], "total": 0, "page": 1, "page_size": 20 }`; max size 100; sort fields are allow-listed
+- **Lists:** `?page=1&page_size=20&sort=-created_at&q=` â†’ `{ "items": [], "total": 0, "page": 1, "page_size": 20 }`; max size 100; sort fields are allow-listed
 - **Ownership:** another user's record returns `404`
 - Unknown request fields are rejected
 - **Body limit:** JSON/request bodies are limited to 64 KB of actual bytes; oversized bodies return 413 `REQUEST_TOO_LARGE`
@@ -33,46 +33,46 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 ## Endpoints
 | Method and path | Body or query | Success |
 |---|---|---|
-| `GET /health` | – | 200 status |
-| `GET /auth/session` | – | 200 user or null, `csrf_token`, `registration_open`, `email_enabled` |
+| `GET /health` | â€“ | 200 status |
+| `GET /auth/session` | â€“ | 200 user or null, `csrf_token`, `registration_open`, `email_enabled` |
 | `POST /auth/register` | name, email, password, accept_terms | 201, signs in |
 | `POST /auth/login` | email, password | 200, sets cookie |
-| `POST /auth/logout` | – | 204 |
+| `POST /auth/logout` | â€“ | 204 |
 | `POST /auth/forgot-password` | email | 503 `EMAIL_NOT_CONFIGURED` for every address when email is not configured; otherwise 202 for every address (no account-existence leak) |
 | `POST /auth/reset-password` | token, password | 204, ends all sessions |
-| `GET /me` | – | profile and preferences |
+| `GET /me` | â€“ | profile and preferences |
 | `PATCH /me` | name, theme, notify_scan, notify_findings | 200 |
 | `DELETE /me` | password | 204 |
 | `POST /me/password` | current_password, new_password | 204, ends other sessions; wrong current password rate-limited (5/15 min per user) |
-| `GET /me/sessions` | – | list |
-| `DELETE /me/sessions/{id}` | – | 204 |
-| `GET /dashboard/summary` | – | counts, severity, recent scans, projects, events |
+| `GET /me/sessions` | â€“ | list |
+| `DELETE /me/sessions/{id}` | â€“ | 204 |
+| `GET /dashboard/summary` | â€“ | counts, severity, recent scans, projects, events |
 | `GET /projects` | q, verified | list |
 | `POST /projects` | name, domain | 201 with token |
-| `GET /projects/{id}` | – | project, trend |
+| `GET /projects/{id}` | â€“ | project, trend |
 | `PATCH /projects/{id}` | name | 200 (domain cannot change) |
-| `DELETE /projects/{id}` | – | 204 |
+| `DELETE /projects/{id}` | â€“ | 204 |
 | `POST /projects/{id}/verify` | method: `dns` or `file` | 200 result (`verified`, `method`, `message`) |
 | `GET /scans` | project_id, status, sort, page, page_size | list (invalid status -> 422) |
 | `POST /scans`| project_id, path, authorized: true | 202 queued (403 `DOMAIN_NOT_VERIFIED`, 409 active, 429 rate-limited) |
-| `GET /scans/{id}` | — | detail with `checks` and `findings` arrays (empty until 6.3) |
-| `POST /scans/{id}/cancel` | — | 202 (queued -> cancelled, running -> cancel requested) |
-| \POST /scans/{id}/cancel\ | — | 202 (queued -> cancelled, running -> cancel requested) |
+| `GET /scans/{id}` | â€” | detail with `checks` and `findings` arrays |
+| `POST /scans/{id}/cancel` | â€” | 202 (queued -> cancelled, running -> cancel requested) |
+| \POST /scans/{id}/cancel\ | â€” | 202 (queued -> cancelled, running -> cancel requested) |
 
 Worst-case SafeClient budget per scan (Stage 6.3; redirects count as requests): re-verification file fetch (1 + up to 3 redirects = 4) + shared HTTPS page fetch (1) + HTTP no-follow for TLS-003 (1) + security.txt fetch (1) + TLS handshake probe (1 request-unit) = 8 worst-case request-units, within `MAX_REQUESTS_PER_CLIENT=10` and a single 60s total deadline per scan/client. When the budget runs out, the engine must report remaining checks as `error` or `skipped`, never as findings. Query strings are never logged or stored.
 | `GET /findings` | severity, category, status, project_id | list |
-| `GET /findings/{id}` | – | detail, evidence, remediation |
+| `GET /findings/{id}` | â€“ | detail, evidence, remediation |
 | `PATCH /findings/{id}` | status, reason | 200 |
 | `GET /reports` | project_id | list |
 | `POST /reports` | scan_id (completed) | 201 |
-| `GET /reports/{id}` | – | preview data |
-| `GET /reports/{id}/download` | – | PDF |
-| `DELETE /reports/{id}` | – | 204 |
+| `GET /reports/{id}` | â€“ | preview data |
+| `GET /reports/{id}/download` | â€“ | PDF |
+| `DELETE /reports/{id}` | â€“ | 204 |
 | `GET /notifications` | unread | list, `unread_count` |
 | `PATCH /notifications/{id}` | read | 200 |
-| `POST /notifications/read-all` | – | 204 |
-| `DELETE /notifications` | – | 204 |
-| `GET /assistant/status` | – | provider, available |
+| `POST /notifications/read-all` | â€“ | 204 |
+| `DELETE /notifications` | â€“ | 204 |
+| `GET /assistant/status` | â€“ | provider, available |
 | `GET /assistant/messages` | finding_id | list |
 | `POST /assistant/messages` | finding_id, content (max 1000) | 201 answer |
 
@@ -82,7 +82,7 @@ POST /api/v1/scans
 X-CSRF-Token: <token>
 Content-Type: application/json
 
-{ "project_id": "…", "path": "/", "authorized": true }
+{ "project_id": "â€¦", "path": "/", "authorized": true }
 ```
 `path` starts with `/`, is at most 512 characters, and has no scheme, host, query or fragment.
 
