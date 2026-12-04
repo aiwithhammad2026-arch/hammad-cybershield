@@ -888,12 +888,13 @@ def parse_set_cookie_header(value: str) -> CookieFlags | None:
     if not parts:
         return None
     name_part = parts[0]
-    if "=" in name_part:
-        name = name_part.split("=", 1)[0].strip()
-    else:
-        name = name_part.strip()
+    if "=" not in name_part:
+        return None
+    name = name_part.split("=", 1)[0].strip()
     if not name:
         return None
+    if len(name) > 100:
+        name = name[:100]
     secure = False
     httponly = False
     samesite: str | None = None

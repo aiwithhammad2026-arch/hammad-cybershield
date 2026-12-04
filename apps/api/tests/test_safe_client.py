@@ -1022,6 +1022,12 @@ def test_parse_set_cookie_headers_multiple() -> None:
     assert "SECRET1" not in joined and "SECRET2" not in joined
 
 
+def test_parse_set_cookie_invalid_no_equals_is_ignored() -> None:
+    assert parse_set_cookie_header("SECRET3") is None
+    headers = httpx2.Headers([("Set-Cookie", "SECRET3")])
+    assert parse_set_cookie_headers(headers) == []
+
+
 def test_sanitize_url_for_storage_strips_query_fragment_userinfo() -> None:
     assert sanitize_url_for_storage("https://example.com/path?q=1&x=2#frag") == "https://example.com/path"
     assert sanitize_url_for_storage("https://user:pass@example.com:443/a") == "https://example.com/a"
