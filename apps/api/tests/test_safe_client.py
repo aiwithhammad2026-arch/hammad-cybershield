@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import socket
 import ssl
 import threading
 import time
@@ -14,11 +16,15 @@ import pytest
 
 from app.scanner.client import (
     MAX_REQUESTS_PER_CLIENT,
+    TOTAL_DEADLINE,
     SafeClient,
     SafeRequestError,
     SafeTargetError,
     is_forbidden_ip,
     normalize_hostname,
+    parse_set_cookie_header,
+    parse_set_cookie_headers,
+    sanitize_url_for_storage,
     validate_target_url,
 )
 
@@ -96,10 +102,16 @@ def _start_http_server(handler: type[_Handler]) -> tuple[ThreadingHTTPServer, in
     return server, server.server_address[1]
 
 
+def _closed_port() -> int:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", 0))
+    port = int(s.getsockname()[1])
+    s.close()
+    return port
+
+
 def _transport_to_localhost(local_port: int) -> Callable[..., httpx2.AsyncBaseTransport]:
-    def factory(
-        *, pinned_ip: str, host: str, port: int, scheme: str
-    ) -> httpx2.AsyncBaseTransport:
+    def factory(*, pinned_ip: str, host: str, port: int, scheme: str) -> httpx2.AsyncBaseTransport:
         # Test-only injection via constructor; connects to local test server.
         if scheme == "https":
             return _LocalTLSHTTPTransport(
@@ -196,12 +208,25 @@ class _FixedPortBackend:
         self._pinned_ip = pinned_ip
         self._pinned_port = pinned_port
 
-    async def connect_tcp(self, host: str, port: int, timeout: float | None = None, local_address: str | None = None, socket_options=None):  # type: ignore[no-untyped-def]
+    async def connect_tcp(  # type: ignore[no-untyped-def]
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ):
         return await self._backend.connect_tcp(  # type: ignore[attr-defined]
-            self._pinned_ip, self._pinned_port, timeout=timeout, local_address=local_address, socket_options=socket_options
+            self._pinned_ip,
+            self._pinned_port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
         )
 
-    async def connect_unix_socket(self, path: str, timeout: float | None = None, socket_options=None):  # type: ignore[no-untyped-def]
+    async def connect_unix_socket(  # type: ignore[no-untyped-def]
+        self, path: str, timeout: float | None = None, socket_options=None
+    ):
         raise RuntimeError("not used")
 
     async def sleep(self, seconds: float) -> None:
@@ -225,7 +250,9 @@ class _Stream(httpx2.AsyncByteStream):
         if callable(aclose):
             await aclose()
 
+
 # --- IP validation tests ---
+
 
 @pytest.mark.parametrize(
     "ip",
@@ -284,7 +311,12 @@ def test_hostname_normalization_and_rejections() -> None:
 
 def test_validate_target_url_rules() -> None:
     host, scheme, port, url = validate_target_url("https://Example.com/path?q=1")
-    assert (host, scheme, port, url) == ("example.com", "https", 443, "https://example.com/path?q=1")
+    assert (host, scheme, port, url) == (
+        "example.com",
+        "https",
+        443,
+        "https://example.com/path?q=1",
+    )
     with pytest.raises(SafeTargetError):
         validate_target_url("ftp://example.com/file")
     with pytest.raises(SafeTargetError):
@@ -434,6 +466,7 @@ async def test_redirect_revalidates_each_hop() -> None:
     finally:
         server.shutdown()
 
+
 @pytest.mark.asyncio
 async def test_redirect_max_3_allowed_then_rejected() -> None:
     class H(_Handler):
@@ -442,7 +475,7 @@ async def test_redirect_max_3_allowed_then_rejected() -> None:
             n = int(self.path.rsplit("/", 1)[-1])
             if n < 4:
                 self.send_response(302)
-                self.send_header("Location", f"/r/{n+1}")
+                self.send_header("Location", f"/r/{n + 1}")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
@@ -538,7 +571,10 @@ async def test_request_limit_10() -> None:
 
     server, port = _start_http_server(H)
     try:
-        client = SafeClient(resolver=FakeResolver(ips=["93.184.216.34"]), transport_factory=_transport_to_localhost(port))
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
         for _ in range(MAX_REQUESTS_PER_CLIENT):
             resp = await client.fetch_url("http://example.com/")
             assert resp.status_code == 200
@@ -561,7 +597,10 @@ async def test_concurrency_limit_2() -> None:
 
     server, port = _start_http_server(H)
     try:
-        client = SafeClient(resolver=FakeResolver(ips=["93.184.216.34"]), transport_factory=_transport_to_localhost(port))
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
 
         async def one(i: int) -> int:
             r = await client.fetch_url(f"http://example.com/{i}")
@@ -589,6 +628,7 @@ def test_injection_not_reachable_from_env_or_settings(monkeypatch: pytest.Monkey
 
     assert isinstance(client._resolver, DefaultResolver)
     assert client._transport_factory is None
+
 
 def _make_test_cert(tmp_path: Path) -> tuple[Path, Path]:
     from datetime import UTC, datetime, timedelta
@@ -665,6 +705,7 @@ async def test_tls_sni_right_name_accepted_wrong_name_rejected(tmp_path: Path) -
             await client2.fetch_url("https://wrong.example/")
     finally:
         server.shutdown()
+
 
 # --- Stage 1 review fixes: failing tests first ---
 
@@ -832,6 +873,7 @@ async def test_total_budget_is_for_whole_client_not_per_fetch() -> None:
     finally:
         server.shutdown()
 
+
 @pytest.mark.asyncio
 async def test_lookup_verify_txt_under_total_deadline() -> None:
     class SlowResolver(FakeResolver):
@@ -843,3 +885,322 @@ async def test_lookup_verify_txt_under_total_deadline() -> None:
     client._deadline = time.monotonic() + 0.2
     with pytest.raises(SafeRequestError):
         await client.lookup_verify_txt("example.com")
+
+
+# --- Stage 6.3a: SafeClient extensions ---
+
+
+@pytest.mark.asyncio
+async def test_ip_fallback_tries_next_on_connect_error() -> None:
+    class H(_Handler):
+        response_body = b"ok"
+
+    server, port = _start_http_server(H)
+    try:
+        bad_ip = "93.184.216.34"
+        good_ip = "93.184.216.35"
+        dead_port = _closed_port()
+
+        def transport_factory(
+            *, pinned_ip: str, host: str, port: int, scheme: str
+        ) -> httpx2.AsyncBaseTransport:
+            if pinned_ip == bad_ip:
+                return _LocalHTTPTransport(pinned_ip="127.0.0.1", pinned_port=dead_port)
+            return _LocalHTTPTransport(pinned_ip="127.0.0.1", pinned_port=port_local)
+
+        port_local = port
+        resolver = FakeResolver(ips=[bad_ip, good_ip])
+        client = SafeClient(resolver=resolver, transport_factory=transport_factory)
+        resp = await client.fetch_url("http://example.com/")
+        assert resp.status_code == 200
+        assert resp.text == "ok"
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_ip_fallback_max_3_ips() -> None:
+    calls: list[str] = []
+    dead_port = _closed_port()
+
+    def transport_factory(
+        *, pinned_ip: str, host: str, port: int, scheme: str
+    ) -> httpx2.AsyncBaseTransport:
+        calls.append(pinned_ip)
+        return _LocalHTTPTransport(pinned_ip="127.0.0.1", pinned_port=dead_port)
+
+    ips = ["93.184.216.34", "93.184.216.35", "93.184.216.36", "93.184.216.37"]
+    resolver = FakeResolver(ips=ips)
+    client = SafeClient(resolver=resolver, transport_factory=transport_factory)
+    with pytest.raises(SafeRequestError):
+        await client.fetch_url("http://example.com/")
+    assert calls == ips[:3]
+
+
+@pytest.mark.asyncio
+async def test_no_follow_redirect_reports_scheme_host_path_only() -> None:
+    class H(_Handler):
+        response_status = 302
+        response_headers = [("Location", "https://example.com/next?secret=1#frag")]
+
+    server, port = _start_http_server(H)
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
+        resp = await client.fetch_url("http://example.com/start?token=abc", follow_redirects=False)
+        assert resp.status_code == 302
+        assert resp.redirect_url == "https://example.com/next"
+        assert "secret" not in (resp.redirect_url or "")
+        assert "token" not in resp.url
+        assert len(H.request_paths) == 1
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_query_strings_not_logged_or_stored(caplog: pytest.LogCaptureFixture) -> None:
+    class H(_Handler):
+        response_status = 302
+        response_headers = [("Location", "/next?secret=TOPSECRET")]
+
+        def do_GET(self) -> None:  # noqa: N802
+            type(self).request_paths.append(self.path)
+            if self.path.startswith("/start"):
+                self.send_response(302)
+                self.send_header("Location", "/next?secret=TOPSECRET")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+    server, port = _start_http_server(H)
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            transport_factory=_transport_to_localhost(port),
+        )
+        with caplog.at_level(logging.DEBUG):
+            resp = await client.fetch_url("http://example.com/start?token=SUPERSECRET")
+        # Response must not retain query
+        assert "token" not in resp.url
+        assert "SUPERSECRET" not in resp.url
+        assert resp.redirect_url is None
+        # logs must not contain secrets/queries even when capture is at DEBUG
+        for rec in caplog.records:
+            msg = rec.getMessage()
+            assert "SUPERSECRET" not in msg
+            assert "TOPSECRET" not in msg
+            assert "token=" not in msg
+    finally:
+        server.shutdown()
+
+
+def test_parse_set_cookie_drops_secret_value() -> None:
+    header = "session=SECRET; Secure; HttpOnly; SameSite=Lax"
+    parsed = parse_set_cookie_header(header)
+    assert parsed is not None
+    assert parsed.name == "session"
+    assert parsed.secure is True
+    assert parsed.httponly is True
+    assert parsed.samesite == "Lax"
+    assert "SECRET" not in repr(parsed)
+    assert "SECRET" not in parsed.name
+
+
+def test_parse_set_cookie_headers_multiple() -> None:
+    headers = httpx2.Headers(
+        [
+            ("Set-Cookie", "a=SECRET1; Secure"),
+            ("Set-Cookie", "b=SECRET2; HttpOnly; SameSite=Strict"),
+        ]
+    )
+    parsed = parse_set_cookie_headers(headers)
+    assert len(parsed) == 2
+    assert parsed[0].name == "a" and parsed[0].secure is True and parsed[0].httponly is False
+    assert parsed[1].name == "b" and parsed[1].httponly is True and parsed[1].samesite == "Strict"
+    joined = repr(parsed)
+    assert "SECRET1" not in joined and "SECRET2" not in joined
+
+
+def test_parse_set_cookie_invalid_no_equals_is_ignored() -> None:
+    assert parse_set_cookie_header("SECRET3") is None
+    headers = httpx2.Headers([("Set-Cookie", "SECRET3")])
+    assert parse_set_cookie_headers(headers) == []
+
+
+def test_sanitize_url_for_storage_strips_query_fragment_userinfo() -> None:
+    assert (
+        sanitize_url_for_storage("https://example.com/path?q=1&x=2#frag")
+        == "https://example.com/path"
+    )
+    assert (
+        sanitize_url_for_storage("https://user:pass@example.com:443/a") == "https://example.com/a"
+    )
+
+
+@pytest.mark.asyncio
+async def test_tls_probe_ok(tmp_path: Path) -> None:
+    cert_path, key_path = _make_test_cert(tmp_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client_ctx = ssl.create_default_context(cafile=str(cert_path))
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            tls_context_factory=lambda host: client_ctx,
+            tls_port=server.server_address[1],
+            tls_connect_ip="127.0.0.1",
+        )
+        result = await client.probe_tls("example.com")
+        assert result.ok is True
+        assert result.error_category is None
+        assert result.not_after is not None
+        assert result.days_left is not None
+        assert result.issuer is not None
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_tls_probe_hostname_mismatch(tmp_path: Path) -> None:
+    cert_path, key_path = _make_test_cert(tmp_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        client_ctx = ssl.create_default_context(cafile=str(cert_path))
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            tls_context_factory=lambda host: client_ctx,
+            tls_port=server.server_address[1],
+            tls_connect_ip="127.0.0.1",
+        )
+        result = await client.probe_tls("wrong.example")
+        assert result.ok is False
+        assert result.error_category == "hostname_mismatch"
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_tls_probe_untrusted(tmp_path: Path) -> None:
+    cert_path, key_path = _make_test_cert(tmp_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        # default context will not trust our self-signed cert
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34"]),
+            tls_port=server.server_address[1],
+            tls_connect_ip="127.0.0.1",
+        )
+        result = await client.probe_tls("example.com")
+        assert result.ok is False
+        assert result.error_category in {"untrusted", "self_signed"}
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_tls_probe_unreachable() -> None:
+    client = SafeClient(
+        resolver=FakeResolver(ips=["93.184.216.34"]),
+        tls_port=_closed_port(),
+        tls_connect_ip="127.0.0.1",
+    )
+    result = await client.probe_tls("example.com")
+    assert result.ok is False
+    assert result.error_category == "unreachable"
+
+
+@pytest.mark.asyncio
+async def test_tls_probe_counts_as_request_budget() -> None:
+    client = SafeClient(
+        resolver=FakeResolver(ips=["93.184.216.34"]),
+        tls_port=_closed_port(),
+        tls_connect_ip="127.0.0.1",
+    )
+    for _ in range(MAX_REQUESTS_PER_CLIENT):
+        # each probe increments budget; unreachable is fine
+        res = await client.probe_tls("example.com")
+        assert res.ok is False
+    with pytest.raises(SafeRequestError):
+        await client.probe_tls("example.com")
+
+
+@pytest.mark.asyncio
+async def test_tls_probe_stalling_handshake_times_out_per_ip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.scanner.client as sc
+
+    monkeypatch.setattr(sc, "TLS_HANDSHAKE_TIMEOUT", 0.2)
+
+    # Stalling TLS server: accepts TCP, never completes handshake.
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(5)
+    port = srv.getsockname()[1]
+    stop = threading.Event()
+
+    def serve() -> None:
+        srv.settimeout(0.5)
+        conns = []
+        while not stop.is_set():
+            try:
+                conn, _ = srv.accept()
+                conns.append(conn)
+                # do nothing - stall handshake
+            except Exception:  # noqa: S112
+                continue
+        for c in conns:
+            try:
+                c.close()
+            except Exception:  # noqa: S110
+                pass
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        client = SafeClient(
+            resolver=FakeResolver(ips=["93.184.216.34", "93.184.216.35", "93.184.216.36"]),
+            tls_port=port,
+            tls_connect_ip="127.0.0.1",
+        )
+        deadline_before = client._deadline
+        started = time.monotonic()
+        result = await client.probe_tls("example.com")
+        elapsed = time.monotonic() - started
+        assert result.ok is False
+        assert result.error_category == "timeout"
+        # ~0.2s per IP, 3 IPs => should be well under 2s
+        assert elapsed < 2.0
+        # scan deadline should still have most of its time left
+        remaining = client._deadline - time.monotonic()
+        assert remaining > (TOTAL_DEADLINE - 5.0)
+        assert client._deadline == deadline_before
+    finally:
+        stop.set()
+        try:
+            srv.close()
+        except Exception:  # noqa: S110
+            pass
+        t.join(timeout=1)

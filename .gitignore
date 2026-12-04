@@ -47,3 +47,6 @@ data/
 apps/web/test-artifacts/
 apps/web/playwright-report/
 apps/web/test-results/
+
+# Local helper scripts
+start-app.bat

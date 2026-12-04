@@ -69,12 +69,25 @@ class _FixedPortBackend:
         self._pinned_ip = pinned_ip
         self._pinned_port = pinned_port
 
-    async def connect_tcp(self, host: str, port: int, timeout: float | None = None, local_address: str | None = None, socket_options=None):  # type: ignore[no-untyped-def]
+    async def connect_tcp(  # type: ignore[no-untyped-def]
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options=None,
+    ):
         return await self._backend.connect_tcp(  # type: ignore[attr-defined]
-            self._pinned_ip, self._pinned_port, timeout=timeout, local_address=local_address, socket_options=socket_options
+            self._pinned_ip,
+            self._pinned_port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
         )
 
-    async def connect_unix_socket(self, path: str, timeout: float | None = None, socket_options=None):  # type: ignore[no-untyped-def]
+    async def connect_unix_socket(  # type: ignore[no-untyped-def]
+        self, path: str, timeout: float | None = None, socket_options=None
+    ):
         raise RuntimeError("not used")
 
     async def sleep(self, seconds: float) -> None:
@@ -182,7 +195,9 @@ class _LocalTLSHTTPTransport(_LocalHTTPTransport):
 def _transport_to_localhost(local_port: int) -> Callable[..., httpx2.AsyncBaseTransport]:
     def factory(*, pinned_ip: str, host: str, port: int, scheme: str) -> httpx2.AsyncBaseTransport:
         if scheme == "https":
-            return _LocalTLSHTTPTransport(pinned_ip="127.0.0.1", pinned_port=local_port, hostname=host)
+            return _LocalTLSHTTPTransport(
+                pinned_ip="127.0.0.1", pinned_port=local_port, hostname=host
+            )
         return _LocalHTTPTransport(pinned_ip="127.0.0.1", pinned_port=local_port)
 
     return factory
@@ -224,9 +239,19 @@ def _make_test_cert(tmp_path: Path, dns_names: list[str] | None = None) -> tuple
     )
     return cert_path, key_path
 
-def _register_and_login(client: TestClient, *, email: str, name: str = "User", password: str = "long-enough-password-123") -> tuple[dict[str, Any], str]:
+
+def _register_and_login(
+    client: TestClient,
+    *,
+    email: str,
+    name: str = "User",
+    password: str = "long-enough-password-123",
+) -> tuple[dict[str, Any], str]:
     # Register first user (may be open or closed depending on env); handle both.
-    r = client.post("/api/v1/auth/register", json={"name": name, "email": email, "password": password, "accept_terms": True})
+    r = client.post(
+        "/api/v1/auth/register",
+        json={"name": name, "email": email, "password": password, "accept_terms": True},
+    )
     if r.status_code == 201:
         s = client.get("/api/v1/auth/session")
         return cast(dict[str, Any], s.json()["user"]), cast(str, s.json()["csrf_token"])
@@ -242,8 +267,12 @@ def _auth_headers(csrf: str) -> dict[str, str]:
     return {"X-CSRF-Token": csrf, "Origin": "http://testserver", "Content-Type": "application/json"}
 
 
-def _create_project(client: TestClient, csrf: str, *, name: str = "My Site", domain: str = "example.com") -> dict[str, Any]:
-    r = client.post("/api/v1/projects", json={"name": name, "domain": domain}, headers=_auth_headers(csrf))
+def _create_project(
+    client: TestClient, csrf: str, *, name: str = "My Site", domain: str = "example.com"
+) -> dict[str, Any]:
+    r = client.post(
+        "/api/v1/projects", json={"name": name, "domain": domain}, headers=_auth_headers(csrf)
+    )
     assert r.status_code == 201, r.text
     return cast(dict[str, Any], r.json())
 
@@ -251,7 +280,9 @@ def _create_project(client: TestClient, csrf: str, *, name: str = "My Site", dom
 # --- Migration test ---
 
 
-def test_projects_migration_upgrade_downgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_projects_migration_upgrade_downgrade(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     db_file = tmp_path / "mig.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_file.as_posix()}")
     monkeypatch.setenv("APP_ENV", "test")
@@ -270,7 +301,15 @@ def test_projects_migration_upgrade_downgrade(tmp_path: Path, monkeypatch: pytes
         insp = inspect(engine)
         assert "projects" in insp.get_table_names()
         cols = {c["name"] for c in insp.get_columns("projects")}
-        assert {"id", "owner_id", "name", "domain", "verification_token", "verified_at", "created_at"} <= cols
+        assert {
+            "id",
+            "owner_id",
+            "name",
+            "domain",
+            "verification_token",
+            "verified_at",
+            "created_at",
+        } <= cols
     finally:
         engine.dispose()
 
@@ -307,7 +346,9 @@ def test_project_create_list_get_update_delete(client: TestClient) -> None:
     assert r.json()["project"]["id"] == p["id"]
     assert r.json()["trend"] == []
 
-    r = client.patch(f"/api/v1/projects/{p['id']}", json={"name": "Renamed"}, headers=_auth_headers(csrf))
+    r = client.patch(
+        f"/api/v1/projects/{p['id']}", json={"name": "Renamed"}, headers=_auth_headers(csrf)
+    )
     assert r.status_code == 200
     assert r.json()["name"] == "Renamed"
 
@@ -319,8 +360,17 @@ def test_project_create_list_get_update_delete(client: TestClient) -> None:
 
 def test_bad_domain_returns_invalid_target(client: TestClient) -> None:
     _, csrf = _register_and_login(client, email="bad@example.com")
-    for bad in ["127.0.0.1", "localhost", "https://example.com", "example.com/path", "bad domain.com", ""]:
-        r = client.post("/api/v1/projects", json={"name": "X", "domain": bad}, headers=_auth_headers(csrf))
+    for bad in [
+        "127.0.0.1",
+        "localhost",
+        "https://example.com",
+        "example.com/path",
+        "bad domain.com",
+        "",
+    ]:
+        r = client.post(
+            "/api/v1/projects", json={"name": "X", "domain": bad}, headers=_auth_headers(csrf)
+        )
         assert r.status_code in (400, 422), (bad, r.text)
         if r.status_code == 400:
             assert r.json()["error"]["code"] == "INVALID_TARGET"
@@ -329,7 +379,11 @@ def test_bad_domain_returns_invalid_target(client: TestClient) -> None:
 def test_duplicate_domain_returns_project_exists(client: TestClient) -> None:
     _, csrf = _register_and_login(client, email="dup@example.com")
     _create_project(client, csrf, name="One", domain="example.com")
-    r = client.post("/api/v1/projects", json={"name": "Two", "domain": "Example.COM."}, headers=_auth_headers(csrf))
+    r = client.post(
+        "/api/v1/projects",
+        json={"name": "Two", "domain": "Example.COM."},
+        headers=_auth_headers(csrf),
+    )
     assert r.status_code == 409
     assert r.json()["error"]["code"] == "PROJECT_EXISTS"
 
@@ -403,9 +457,16 @@ def test_verify_dns_success_and_exact_txt(client: TestClient) -> None:
     p = _create_project(client, csrf, name="D", domain="dns.example.com")
     token = p["verification_token"]
     resolver = FakeResolver(txt=[f"cybershield-verify={token}"])
-    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (resolver, None)
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        resolver,
+        None,
+    )
     try:
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200, r.text
         body = r.json()
         assert body["verified"] is True
@@ -423,9 +484,16 @@ def test_verify_dns_wrong_txt_returns_verified_false(client: TestClient) -> None
     _, csrf = _register_and_login(client, email="dnsbad@example.com")
     p = _create_project(client, csrf, name="D", domain="dnsbad.example.com")
     resolver = FakeResolver(txt=["cybershield-verify=wrong"])
-    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (resolver, None)
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        resolver,
+        None,
+    )
     try:
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200
         body = r.json()
         assert body["verified"] is False
@@ -457,11 +525,24 @@ def test_verify_file_success_status_200_trimmed_body(client: TestClient, tmp_pat
     server.shutdown()
     try:
         client_ctx = ssl.create_default_context(cafile=str(cert_path))
-        def transport_factory(*, pinned_ip: str, host: str, port: int, scheme: str) -> httpx2.AsyncBaseTransport:
-            return _LocalTLSHTTPTransport(pinned_ip="127.0.0.1", pinned_port=local_port, hostname=host, ssl_context=client_ctx)
+
+        def transport_factory(
+            *, pinned_ip: str, host: str, port: int, scheme: str
+        ) -> httpx2.AsyncBaseTransport:
+            return _LocalTLSHTTPTransport(
+                pinned_ip="127.0.0.1", pinned_port=local_port, hostname=host, ssl_context=client_ctx
+            )
+
         resolver = FakeResolver(ips=["93.184.216.34"])
-        cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (resolver, transport_factory)
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "file"}, headers=_auth_headers(csrf))
+        cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+            resolver,
+            transport_factory,
+        )
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "file"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200, r.text
         assert r.json()["verified"] is True
         assert any(pth == "/.well-known/cybershield.txt" for pth in H.request_paths)
@@ -490,16 +571,30 @@ def test_verify_file_non_200_or_wrong_body_fails(client: TestClient, tmp_path: P
     local_port = tls_server.server_address[1]
     try:
         client_ctx = ssl.create_default_context(cafile=str(cert_path))
-        def transport_factory(*, pinned_ip: str, host: str, port: int, scheme: str) -> httpx2.AsyncBaseTransport:
-            return _LocalTLSHTTPTransport(pinned_ip="127.0.0.1", pinned_port=local_port, hostname=host, ssl_context=client_ctx)
+
+        def transport_factory(
+            *, pinned_ip: str, host: str, port: int, scheme: str
+        ) -> httpx2.AsyncBaseTransport:
+            return _LocalTLSHTTPTransport(
+                pinned_ip="127.0.0.1", pinned_port=local_port, hostname=host, ssl_context=client_ctx
+            )
+
         resolver = FakeResolver(ips=["93.184.216.34"])
-        cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (resolver, transport_factory)
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "file"}, headers=_auth_headers(csrf))
+        cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+            resolver,
+            transport_factory,
+        )
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "file"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200
         assert r.json()["verified"] is False
     finally:
         cast(FastAPI, client.app).dependency_overrides.pop(get_verify_injectables, None)
         tls_server.shutdown()
+
 
 def test_verify_rate_limit_10_per_hour_counted_before_network(client: TestClient) -> None:
     from app.modules.projects.router import get_verify_injectables
@@ -514,13 +609,24 @@ def test_verify_rate_limit_10_per_hour_counted_before_network(client: TestClient
             network_calls["count"] += 1
             return [f"cybershield-verify={token}"]
 
-    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (CountingResolver(), None)
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        CountingResolver(),
+        None,
+    )
     try:
         for i in range(10):
-            r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+            r = client.post(
+                f"/api/v1/projects/{p['id']}/verify",
+                json={"method": "dns"},
+                headers=_auth_headers(csrf),
+            )
             assert r.status_code == 200, (i, r.text)
         assert network_calls["count"] == 10
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 429
         assert r.json()["error"]["code"] == "RATE_LIMITED"
         assert r.headers.get("Retry-After")
@@ -548,14 +654,22 @@ def test_no_db_write_lock_during_network_call(client: TestClient) -> None:
                     await db.execute(text("SELECT 1"))
                     await db.commit()
                 write_completed["ok"] = True
+
             # Should be able to acquire DB quickly (no write lock held)
             await asyncio.wait_for(_do_write(), timeout=2)
             await asyncio.sleep(0.1)
             return [f"cybershield-verify={token}"]
 
-    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (SlowResolver(), None)
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        SlowResolver(),
+        None,
+    )
     try:
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200
         assert write_completed["ok"] is True
     finally:
@@ -579,9 +693,16 @@ def test_project_deleted_while_verification_runs(client: TestClient) -> None:
                 await db.commit()
             return [f"cybershield-verify={token}"]
 
-    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (DeletingResolver(), None)
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        DeletingResolver(),
+        None,
+    )
     try:
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 404
     finally:
         cast(FastAPI, client.app).dependency_overrides.pop(get_verify_injectables, None)
@@ -598,9 +719,16 @@ def test_verify_failure_plain_message_no_internal_details(client: TestClient) ->
         async def resolve_txt(self, hostname: str) -> list[str]:
             raise SafeTargetError("Target resolves to 169.254.169.254")
 
-    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (BadResolver(), None)
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        BadResolver(),
+        None,
+    )
     try:
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200
         body = r.json()
         assert body["verified"] is False
@@ -622,13 +750,27 @@ def test_audit_logs_for_project_actions(client: TestClient) -> None:
     token = p["verification_token"]
 
     # verify failure
-    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (FakeResolver(txt=["wrong"]), None)
+    cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+        FakeResolver(txt=["wrong"]),
+        None,
+    )
     try:
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200 and r.json()["verified"] is False
         # verify success
-        cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (FakeResolver(txt=[f"cybershield-verify={token}"]), None)
-        r = client.post(f"/api/v1/projects/{p['id']}/verify", json={"method": "dns"}, headers=_auth_headers(csrf))
+        cast(FastAPI, client.app).dependency_overrides[get_verify_injectables] = lambda: (
+            FakeResolver(txt=[f"cybershield-verify={token}"]),
+            None,
+        )
+        r = client.post(
+            f"/api/v1/projects/{p['id']}/verify",
+            json={"method": "dns"},
+            headers=_auth_headers(csrf),
+        )
         assert r.status_code == 200 and r.json()["verified"] is True
     finally:
         cast(FastAPI, client.app).dependency_overrides.pop(get_verify_injectables, None)
@@ -638,7 +780,9 @@ def test_audit_logs_for_project_actions(client: TestClient) -> None:
 
     async def _actions() -> list[str]:
         async with get_session_local()() as db:
-            rows = (await db.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars().all()
+            rows = (
+                (await db.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars().all()
+            )
             return [r.action for r in rows]
 
     actions = asyncio.run(_actions())
@@ -647,12 +791,15 @@ def test_audit_logs_for_project_actions(client: TestClient) -> None:
     assert "project.verify.success" in actions
     assert "project.update" in actions
     assert "project.delete" in actions
+
     # token never in audit
     async def _dump() -> str:
         async with get_session_local()() as db:
             rows = (await db.execute(select(AuditLog))).scalars().all()
             return "\n".join(f"{r.action}|{r.target}|{r.ip}" for r in rows)
+
     assert token not in asyncio.run(_dump())
+
 
 @pytest.mark.asyncio
 async def test_parallel_create_same_domain_returns_409_not_500(client: TestClient) -> None:
@@ -663,7 +810,10 @@ async def test_parallel_create_same_domain_returns_409_not_500(client: TestClien
     headers["Cookie"] = client.headers.get("cookie", "")  # not needed; use client cookies
     # Extract cookies from testclient
     cookies = dict(client.cookies)
-    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver", cookies=cookies) as ac:
+    async with httpx2.AsyncClient(
+        transport=transport, base_url="http://testserver", cookies=cookies
+    ) as ac:
+
         async def create_one(i: int) -> httpx2.Response:
             return await ac.post(
                 "/api/v1/projects",

@@ -23,12 +23,17 @@ Tests never contact third-party sites. Use a fake resolver and recorded response
 
 **Password reset:** when `EMAIL_ENABLED=false`, `POST /auth/forgot-password` returns 503 `EMAIL_NOT_CONFIGURED` for every address; when enabled, returns 202 for every address. Local CLI creates a one-time hashed reset link (30 minutes, single use): `uv run python -m app.cli reset-link --email you@example.com`.
 
+### Phase 5-6 (implemented)
+**SSRF/SafeClient:** private/loopback/link-local/reserved IPv4 and IPv6 blocked (including IPv4-mapped IPv6 and `169.254.169.254`); DNS answers validated; redirect targets revalidated (same host only, max 3); connect/read/scan/request/body limits enforced; DNS rebinding guarded by connecting to checked IP with Host/SNI; TLS probe uses cert verification and sends no HTTP data; fake resolver/transport used in tests (no third-party sites).
+
+**Scanner/worker:** domain re-verified before checks; 13 passive checks (`TLS-001..003,HDR-001..005,CKE-001..003,INF-001..002`) with passing/failing/malformed cases; evidence sanitized (plain text, no cookie values, no auth/query strings, no control chars/markup, max 500 chars); queue claim limits 2 running scans; stale running scan marked failed; cancel queued/running scans; scan detail/check reasons in UI use fixed messages (never scanned text).
+
+**Web/UI:** scanner/scans/scan-detail states covered by Vitest; Playwright e2e smoke remains green; demo mode never calls real API.
+
 ### Planned (later phases)
-**SSRF:** private IPv4 and IPv6; loopback; `169.254.169.254`; IPv4-mapped IPv6; mixed public and private answers; decimal or hex IP text; redirect to internal; redirect to another host; DNS change after check; oversized and compressed-bomb responses; timeouts.
+**Content:** hostile scanned content rendered as text in PDF; AI evidence containing instructions changes nothing.
 
-**Content:** hostile header and cookie names render as text in web and PDF; cookie values never stored; AI evidence containing instructions changes nothing.
-
-**Reliability:** two simultaneous scan requests create one scan; worker killed mid-scan ends as `failed`; cancel works; resolved finding reopens; skipped check does not resolve a finding.
+**Reliability:** resolved finding reopens; skipped check does not resolve a finding.
 
 ## Every check needs
 A passing case, a failing case and a malformed-input case.

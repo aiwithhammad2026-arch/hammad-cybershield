@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
 import re
+import socket
 import ssl
 import time
 import unicodedata
 from collections.abc import AsyncIterable, AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from types import TracebackType
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.parse import urlsplit
 
 import dns.asyncresolver
@@ -18,16 +21,32 @@ import dns.resolver
 import httpx2
 import idna
 
+# Target URLs may contain sensitive paths/query data; never let httpx2/httpcore2 log them.
+for _logger_name in ("httpx2", "httpcore2"):
+    logging.getLogger(_logger_name).setLevel(logging.WARNING)
+
 USER_AGENT = "HammadCyberShield/1.0"
 ALLOWED_PORTS = {80, 443}
 MAX_REDIRECTS = 3
 MAX_REQUESTS_PER_CLIENT = 10
 MAX_RESPONSE_BYTES = 1024 * 1024
 MAX_CONCURRENT_REQUESTS = 2
+MAX_IP_FALLBACKS = 3
 CONNECT_TIMEOUT = 5.0
 READ_TIMEOUT = 10.0
 TOTAL_DEADLINE = 60.0
 DNS_TIMEOUT = 5.0
+TLS_HANDSHAKE_TIMEOUT = 5.0
+
+# Worst-case request count per scan (Stage 6.3 engine planning; redirects count as requests):
+# - re-verification file fetch: 1 request + up to 3 redirects = 4
+# - shared HTTPS page fetch (headers/cookies/INF-001): 1
+# - HTTP no-follow request (TLS-003): 1
+# - security.txt fetch (INF-002): 1
+# - TLS handshake probe (TLS-001): 1 request-unit
+# Worst case = 8 request-units, within MAX_REQUESTS_PER_CLIENT=10 and a single
+# TOTAL_DEADLINE=60s per SafeClient/scan. When the budget runs out, the engine must
+# report remaining checks as "error" or "skipped", never as findings.
 
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.ASCII)
 
@@ -43,6 +62,10 @@ class SafeTargetError(SafeClientError):
 class SafeRequestError(SafeClientError):
     """Request failed or exceeded a safety limit."""
 
+    def __init__(self, message: str, *, fallback_ip: bool = False) -> None:
+        super().__init__(message)
+        self.fallback_ip = fallback_ip
+
 
 class Resolver(Protocol):
     async def resolve_ips(self, hostname: str) -> list[str]:
@@ -56,9 +79,37 @@ class Resolver(Protocol):
 class SafeResponse:
     status_code: int
     headers: httpx2.Headers
-    url: str
+    url: str  # scheme://host[:port]/path only (no query/fragment/userinfo)
     text: str
     content: bytes
+    redirect_url: str | None = None  # scheme://host[:port]/path only
+
+
+TlsErrorCategory = Literal[
+    "expired",
+    "hostname_mismatch",
+    "untrusted",
+    "self_signed",
+    "unreachable",
+    "timeout",
+]
+
+
+@dataclass(frozen=True)
+class TlsProbeResult:
+    ok: bool
+    not_after: str | None
+    days_left: int | None
+    issuer: str | None
+    error_category: TlsErrorCategory | None
+
+
+@dataclass(frozen=True)
+class CookieFlags:
+    name: str
+    secure: bool
+    httponly: bool
+    samesite: str | None  # "Strict", "Lax", "None", or other token; None if absent
 
 
 class DefaultResolver:
@@ -416,10 +467,16 @@ class SafeClient:
         *,
         resolver: Resolver | None = None,
         transport_factory: TransportFactory | None = None,
+        tls_context_factory: Callable[[str], ssl.SSLContext] | None = None,
+        tls_port: int = 443,
+        tls_connect_ip: str | None = None,
     ) -> None:
         # Injection is only possible through constructor args (tests). No env/settings/API reads.
         self._resolver = resolver or DefaultResolver()
         self._transport_factory = transport_factory
+        self._tls_context_factory = tls_context_factory
+        self._tls_port = tls_port
+        self._tls_connect_ip = tls_connect_ip
         self._request_count = 0
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
         self._deadline = time.monotonic() + TOTAL_DEADLINE
@@ -449,7 +506,83 @@ class SafeClient:
         except TimeoutError as exc:
             raise SafeRequestError("Total deadline exceeded.") from exc
 
-    async def fetch_url(self, url: str) -> SafeResponse:
+    async def probe_tls(self, hostname: str) -> TlsProbeResult:
+        """TLS handshake to pinned IP with SNI, cert verification ON, port 443 only.
+
+        Sends no HTTP data. Counts toward total deadline and as one request budget unit.
+        """
+        if self._request_count >= MAX_REQUESTS_PER_CLIENT:
+            raise SafeRequestError("Safe client request limit exceeded.")
+        self._request_count += 1
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise SafeRequestError("Total deadline exceeded.")
+
+        host = normalize_hostname(hostname)
+        ips = await self.resolve_and_validate_ips(host)
+        last_result: TlsProbeResult | None = None
+        for ip in ips[:MAX_IP_FALLBACKS]:
+            remaining = self._deadline - time.monotonic()
+            if remaining <= 0:
+                raise SafeRequestError("Total deadline exceeded.")
+            result = await self._probe_tls_once(host, ip, remaining)
+            if result.ok or result.error_category in {
+                "expired",
+                "hostname_mismatch",
+                "untrusted",
+                "self_signed",
+            }:
+                return result
+            last_result = result
+        return last_result or TlsProbeResult(
+            ok=False, not_after=None, days_left=None, issuer=None, error_category="unreachable"
+        )
+
+    async def _probe_tls_once(self, host: str, ip: str, remaining: float) -> TlsProbeResult:
+        ctx = (
+            self._tls_context_factory(host)
+            if self._tls_context_factory is not None
+            else ssl.create_default_context()
+        )
+        attempt_timeout = min(remaining, TLS_HANDSHAKE_TIMEOUT)
+        try:
+            async with asyncio.timeout(attempt_timeout):
+                connect_ip = self._tls_connect_ip or ip
+                reader, writer = await asyncio.open_connection(
+                    host=connect_ip,
+                    port=self._tls_port,
+                    ssl=ctx,
+                    server_hostname=host,
+                )
+            try:
+                cert = writer.get_extra_info("peercert")
+            finally:
+                writer.close()
+                try:
+                    await writer.wait_closed()
+                except Exception:  # noqa: S110
+                    pass
+            return _tls_result_from_cert(cert)
+        except TimeoutError:
+            return TlsProbeResult(
+                ok=False, not_after=None, days_left=None, issuer=None, error_category="timeout"
+            )
+        except ssl.SSLCertVerificationError as exc:
+            return _tls_result_from_verify_error(exc)
+        except OSError as exc:
+            if isinstance(exc, (TimeoutError, socket.timeout)):
+                category: TlsErrorCategory = "timeout"
+            else:
+                category = "unreachable"
+            return TlsProbeResult(
+                ok=False, not_after=None, days_left=None, issuer=None, error_category=category
+            )
+        except Exception:
+            return TlsProbeResult(
+                ok=False, not_after=None, days_left=None, issuer=None, error_category="unreachable"
+            )
+
+    async def fetch_url(self, url: str, *, follow_redirects: bool = True) -> SafeResponse:
         if self._request_count >= MAX_REQUESTS_PER_CLIENT:
             raise SafeRequestError("Safe client request limit exceeded.")
         remaining = self._deadline - time.monotonic()
@@ -463,6 +596,7 @@ class SafeClient:
                     redirects=0,
                     original_host=None,
                     original_scheme=None,
+                    follow_redirects=follow_redirects,
                 )
         except TimeoutError as exc:
             raise SafeRequestError("Total deadline exceeded.") from exc
@@ -475,6 +609,7 @@ class SafeClient:
         redirects: int,
         original_host: str | None,
         original_scheme: str | None,
+        follow_redirects: bool = True,
     ) -> SafeResponse:
         host, scheme, port, normalized = validate_target_url(url)
         if original_host is not None and host != original_host:
@@ -489,9 +624,9 @@ class SafeClient:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise SafeRequestError("Total deadline exceeded.")
-        # Try validated IPs in resolved order until one succeeds.
+        # Try validated IPs in resolved order until one succeeds (max 3).
         last_exc: Exception | None = None
-        for ip in ips:
+        for ip in ips[:MAX_IP_FALLBACKS]:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise SafeRequestError("Total deadline exceeded.")
@@ -504,6 +639,12 @@ class SafeClient:
                     pinned_ip=ip,
                     deadline=deadline,
                 )
+            except SafeRequestError as exc:
+                # Fallback only for connection/timeouts; not deadline/budget/body-size.
+                if _is_ip_fallback_error(exc):
+                    last_exc = exc
+                    continue
+                raise
             except SafeClientError:
                 raise
             except Exception as exc:  # pragma: no cover - mapped below
@@ -513,10 +654,20 @@ class SafeClient:
                 location = response.headers.get("location")
                 if not location:
                     raise SafeTargetError("Redirect without Location header is not allowed.")
-                if redirects >= MAX_REDIRECTS:
-                    raise SafeTargetError("Too many redirects.")
                 next_url = _resolve_redirect(normalized, location)
                 next_host, next_scheme, _, next_normalized = validate_target_url(next_url)
+                redirect_url = sanitize_url_for_storage(next_normalized)
+                if not follow_redirects:
+                    return SafeResponse(
+                        status_code=response.status_code,
+                        headers=response.headers,
+                        url=response.url,
+                        text=response.text,
+                        content=response.content,
+                        redirect_url=redirect_url,
+                    )
+                if redirects >= MAX_REDIRECTS:
+                    raise SafeTargetError("Too many redirects.")
                 if next_host != original_host:
                     raise SafeTargetError("Redirect to a different hostname is not allowed.")
                 if original_scheme == "https" and next_scheme == "http":
@@ -527,6 +678,7 @@ class SafeClient:
                     redirects=redirects + 1,
                     original_host=original_host,
                     original_scheme=original_scheme,
+                    follow_redirects=True,
                 )
             return response
         if last_exc is not None:
@@ -586,31 +738,118 @@ class SafeClient:
                 headers={"User-Agent": USER_AGENT},
             ) as client:
                 try:
-                    async with client.stream(
-                        "GET", normalized_url, headers={"Host": host}
-                    ) as resp:
+                    async with client.stream("GET", normalized_url, headers={"Host": host}) as resp:
                         content = await _read_limited_body(
                             resp, deadline=deadline, max_bytes=MAX_RESPONSE_BYTES
                         )
                         return SafeResponse(
                             status_code=resp.status_code,
                             headers=httpx2.Headers(resp.headers.raw),
-                            url=str(resp.url),
+                            url=sanitize_url_for_storage(str(resp.url)),
                             text=_decode_text(content, resp.headers.get("content-type")),
                             content=content,
                         )
                 except SafeClientError:
                     raise
                 except (httpx2.TimeoutException, TimeoutError) as exc:
-                    raise SafeRequestError("Target request timed out.") from exc
+                    raise SafeRequestError("Target request timed out.", fallback_ip=True) from exc
                 except httpx2.HTTPError as exc:
-                    raise SafeRequestError("Target request failed.") from exc
+                    raise SafeRequestError("Target request failed.", fallback_ip=True) from exc
                 except Exception as exc:
                     # httpcore2/httpx2 transport errors and other network failures.
                     name = exc.__class__.__name__
                     if "Timeout" in name:
-                        raise SafeRequestError("Target request timed out.") from exc
-                    raise SafeRequestError("Target request failed.") from exc
+                        raise SafeRequestError(
+                            "Target request timed out.", fallback_ip=True
+                        ) from exc
+                    raise SafeRequestError("Target request failed.", fallback_ip=True) from exc
+
+
+def _is_ip_fallback_error(exc: SafeRequestError) -> bool:
+    return exc.fallback_ip
+
+
+def _tls_issuer_name(cert: dict[str, object] | None) -> str | None:
+    if not cert:
+        return None
+    issuer = cert.get("issuer")
+    if not isinstance(issuer, tuple):
+        return None
+    for rdn in issuer:
+        if not isinstance(rdn, tuple):
+            continue
+        for attr in rdn:
+            if (
+                isinstance(attr, tuple)
+                and len(attr) == 2
+                and attr[0] in {"commonName", "organizationName"}
+            ):
+                value = attr[1]
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+    # fallback: first string value
+    for rdn in issuer:
+        if not isinstance(rdn, tuple):
+            continue
+        for attr in rdn:
+            if isinstance(attr, tuple) and len(attr) == 2 and isinstance(attr[1], str):
+                if attr[1].strip():
+                    return attr[1].strip()
+    return None
+
+
+def _tls_days_left(not_after: str | None) -> int | None:
+    if not not_after:
+        return None
+    try:
+        seconds = ssl.cert_time_to_seconds(not_after)
+    except Exception:
+        return None
+    delta = seconds - datetime.now(UTC).timestamp()
+    return int(delta // 86400)
+
+
+def _tls_result_from_cert(cert: dict[str, object] | None) -> TlsProbeResult:
+    not_after = cert.get("notAfter") if isinstance(cert, dict) else None
+    not_after_str = not_after if isinstance(not_after, str) else None
+    days_left = _tls_days_left(not_after_str)
+    issuer = _tls_issuer_name(cert if isinstance(cert, dict) else None)
+    if days_left is not None and days_left < 0:
+        return TlsProbeResult(
+            ok=False,
+            not_after=not_after_str,
+            days_left=days_left,
+            issuer=issuer,
+            error_category="expired",
+        )
+    return TlsProbeResult(
+        ok=True,
+        not_after=not_after_str,
+        days_left=days_left,
+        issuer=issuer,
+        error_category=None,
+    )
+
+
+def _tls_result_from_verify_error(exc: ssl.SSLCertVerificationError) -> TlsProbeResult:
+    code = getattr(exc, "verify_code", None)
+    msg = str(exc).lower()
+    # Map by verify code when available; fall back to message.
+    if code == 10 or "certificate has expired" in msg:
+        category: TlsErrorCategory = "expired"
+    elif code == 62 or "hostname mismatch" in msg or "doesn't match" in msg:
+        category = "hostname_mismatch"
+    elif code in {18, 19} or "self-signed" in msg or "self signed" in msg:
+        category = "self_signed"
+    else:
+        category = "untrusted"
+    return TlsProbeResult(
+        ok=False,
+        not_after=None,
+        days_left=None,
+        issuer=None,
+        error_category=category,
+    )
 
 
 def _resolve_redirect(base_url: str, location: str) -> str:
@@ -618,6 +857,75 @@ def _resolve_redirect(base_url: str, location: str) -> str:
     from urllib.parse import urljoin
 
     return urljoin(base_url, location)
+
+
+def sanitize_url_for_storage(url: str) -> str:
+    """Return scheme://host[:port]/path only. Drops query, fragment, userinfo."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    if not host:
+        return ""
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    default_port = (scheme == "https" and port == 443) or (scheme == "http" and port == 80)
+    port_part = "" if port is None or default_port else f":{port}"
+    path = parts.path or "/"
+    if not path.startswith("/"):
+        path = "/" + path
+    return f"{scheme}://{host}{port_part}{path}"
+
+
+def parse_set_cookie_header(value: str) -> CookieFlags | None:
+    """Parse a Set-Cookie header value into name+flags, dropping the cookie value."""
+    if not value:
+        return None
+    parts = [p.strip() for p in value.split(";") if p.strip()]
+    if not parts:
+        return None
+    name_part = parts[0]
+    if "=" not in name_part:
+        return None
+    name = name_part.split("=", 1)[0].strip()
+    if not name:
+        return None
+    if len(name) > 100:
+        name = name[:100]
+    secure = False
+    httponly = False
+    samesite: str | None = None
+    for attr in parts[1:]:
+        if "=" in attr:
+            k, v = attr.split("=", 1)
+            k = k.strip().lower()
+            v = v.strip()
+        else:
+            k, v = attr.strip().lower(), ""
+        if k == "secure":
+            secure = True
+        elif k == "httponly":
+            httponly = True
+        elif k == "samesite":
+            samesite = v if v else None
+    return CookieFlags(name=name, secure=secure, httponly=httponly, samesite=samesite)
+
+
+def parse_set_cookie_headers(headers: httpx2.Headers) -> list[CookieFlags]:
+    """Parse all Set-Cookie headers, dropping values."""
+    cookies: list[CookieFlags] = []
+    raw: list[tuple[str, str]]
+    if hasattr(headers, "multi_items"):
+        raw = [(str(k), str(v)) for k, v in headers.multi_items()]
+    else:
+        raw = [(str(k), str(v)) for k, v in headers.items()]
+    for k, v in raw:
+        if k.lower() == "set-cookie":
+            parsed = parse_set_cookie_header(v)
+            if parsed is not None:
+                cookies.append(parsed)
+    return cookies
 
 
 def _decode_text(content: bytes, content_type: str | None) -> str:

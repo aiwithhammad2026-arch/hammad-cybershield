@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link } from 'react-router';
 import { register } from '../../api/auth';
 import { isApiError } from '../../api/client';
 import { IS_MOCK } from '../../api/env';
@@ -17,7 +17,6 @@ function validatePassword(password: string): string | null {
 
 export function RegisterPage() {
   const { session, isError, refreshSession } = useSession();
-  const navigate = useNavigate();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -43,7 +42,6 @@ export function RegisterPage() {
     try {
       await register({ name, email, password, accept_terms: true });
       await refreshSession();
-      navigate('/dashboard', { replace: true });
     } catch (err) {
       if (isApiError(err)) {
         if (err.status === 429) {

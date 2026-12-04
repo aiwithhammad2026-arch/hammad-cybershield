@@ -1,6 +1,10 @@
+import unicodedata
+
 from pydantic import Field, field_validator
 
 from app.schemas.common import PaginatedResponse, StrictModel
+
+_DISALLOWED_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "Zl", "Zp"}
 
 
 def validate_scan_path(value: str) -> str:
@@ -8,13 +12,16 @@ def validate_scan_path(value: str) -> str:
         raise ValueError("Path must start with '/'.")
     if len(value) > 512:
         raise ValueError("Path must be at most 512 characters.")
+    if "%00" in value.lower():
+        raise ValueError("Path must not contain null encoding.")
+    if any(ch.isspace() or unicodedata.category(ch) in _DISALLOWED_CATEGORIES for ch in value):
+        raise ValueError("Path must not contain control or invisible characters.")
     if value.startswith("//"):
         raise ValueError("Path must not start with '//'.")
     if "\\" in value:
         raise ValueError("Path must not contain backslashes.")
     if "://" in value or "?" in value or "#" in value:
         raise ValueError("Path must not contain scheme, host, query, or fragment.")
-    # Disallow any host-like // inside path as extra safety
     if "//" in value:
         raise ValueError("Path must not contain '//'.")
     return value
@@ -53,9 +60,29 @@ class ScanResponse(StrictModel):
     heartbeat_at: str | None = None
 
 
+class ScanCheckResponse(StrictModel):
+    check_id: str
+    outcome: str
+
+
+class ScanFindingResponse(StrictModel):
+    id: str
+    project_id: str
+    check_id: str
+    endpoint: str
+    subject: str
+    category: str
+    severity: str
+    confidence: str
+    status: str
+    first_seen_at: str
+    last_seen_at: str
+    evidence: str
+
+
 class ScanDetailResponse(ScanResponse):
-    checks: list[dict[str, object]] = Field(default_factory=list)
-    findings: list[dict[str, object]] = Field(default_factory=list)
+    checks: list[ScanCheckResponse] = Field(default_factory=list)
+    findings: list[ScanFindingResponse] = Field(default_factory=list)
 
 
 class ScanListResponse(PaginatedResponse[ScanResponse]):
