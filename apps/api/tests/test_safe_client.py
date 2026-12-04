@@ -886,6 +886,7 @@ async def test_lookup_verify_txt_under_total_deadline() -> None:
     with pytest.raises(SafeRequestError):
         await client.lookup_verify_txt("example.com")
 
+
 # --- Stage 6.3a: SafeClient extensions ---
 
 
@@ -1013,7 +1014,12 @@ def test_parse_set_cookie_drops_secret_value() -> None:
 
 
 def test_parse_set_cookie_headers_multiple() -> None:
-    headers = httpx2.Headers([("Set-Cookie", "a=SECRET1; Secure"), ("Set-Cookie", "b=SECRET2; HttpOnly; SameSite=Strict")])
+    headers = httpx2.Headers(
+        [
+            ("Set-Cookie", "a=SECRET1; Secure"),
+            ("Set-Cookie", "b=SECRET2; HttpOnly; SameSite=Strict"),
+        ]
+    )
     parsed = parse_set_cookie_headers(headers)
     assert len(parsed) == 2
     assert parsed[0].name == "a" and parsed[0].secure is True and parsed[0].httponly is False
@@ -1029,8 +1035,13 @@ def test_parse_set_cookie_invalid_no_equals_is_ignored() -> None:
 
 
 def test_sanitize_url_for_storage_strips_query_fragment_userinfo() -> None:
-    assert sanitize_url_for_storage("https://example.com/path?q=1&x=2#frag") == "https://example.com/path"
-    assert sanitize_url_for_storage("https://user:pass@example.com:443/a") == "https://example.com/a"
+    assert (
+        sanitize_url_for_storage("https://example.com/path?q=1&x=2#frag")
+        == "https://example.com/path"
+    )
+    assert (
+        sanitize_url_for_storage("https://user:pass@example.com:443/a") == "https://example.com/a"
+    )
 
 
 @pytest.mark.asyncio
@@ -1135,7 +1146,9 @@ async def test_tls_probe_counts_as_request_budget() -> None:
 
 
 @pytest.mark.asyncio
-async def test_tls_probe_stalling_handshake_times_out_per_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_tls_probe_stalling_handshake_times_out_per_ip(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import app.scanner.client as sc
 
     monkeypatch.setattr(sc, "TLS_HANDSHAKE_TIMEOUT", 0.2)

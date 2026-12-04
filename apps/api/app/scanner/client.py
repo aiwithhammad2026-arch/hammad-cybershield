@@ -762,9 +762,7 @@ class SafeClient:
                         raise SafeRequestError(
                             "Target request timed out.", fallback_ip=True
                         ) from exc
-                    raise SafeRequestError(
-                        "Target request failed.", fallback_ip=True
-                    ) from exc
+                    raise SafeRequestError("Target request failed.", fallback_ip=True) from exc
 
 
 def _is_ip_fallback_error(exc: SafeRequestError) -> bool:

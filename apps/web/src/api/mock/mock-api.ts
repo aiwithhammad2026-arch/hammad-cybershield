@@ -138,27 +138,66 @@ export async function mockApi<T>(path: string, options: RequestOptions = {}): Pr
     } as T;
   }
 
-  if (path.startsWith('/api/v1/scans') && method === 'GET' && !path.match(/\/scans\/[^/]+/)) {
+  if (path === '/api/v1/scans' && method === 'POST') {
+    const body = (options.body ?? {}) as { project_id?: string; path?: string };
     return {
-      items: [
-        {
-          id: 'scan-1',
-          project_id: 'proj-1',
-          path: '/',
-          status: 'completed',
-          progress: 100,
-          cancel_requested: false,
-          authorized_at: nowIso(),
-          error_code: null,
-          created_at: nowIso(),
-          started_at: nowIso(),
-          finished_at: nowIso(),
-          heartbeat_at: nowIso(),
-        },
-      ],
-      total: 1,
-      page: 1,
-      page_size: 20,
+      id: 'scan-demo-new',
+      project_id: body.project_id ?? 'proj-1',
+      path: body.path ?? '/',
+      status: 'queued',
+      progress: 0,
+      cancel_requested: false,
+      authorized_at: nowIso(),
+      error_code: null,
+      created_at: nowIso(),
+      started_at: null,
+      finished_at: null,
+      heartbeat_at: null,
+    } as T;
+  }
+  if (path.match(/^\/api\/v1\/scans\/[^/]+\/cancel$/) && method === 'POST') {
+    const id = path.split('/')[4];
+    return {
+      id,
+      project_id: 'proj-1',
+      path: '/',
+      status: 'cancelled',
+      progress: 0,
+      cancel_requested: true,
+      authorized_at: nowIso(),
+      error_code: null,
+      created_at: nowIso(),
+      started_at: nowIso(),
+      finished_at: nowIso(),
+      heartbeat_at: nowIso(),
+    } as T;
+  }
+  if (path.startsWith('/api/v1/scans') && method === 'GET' && !path.match(/\/scans\/[^/]+/)) {
+    const url = new URL(path, 'http://localhost');
+    const status = url.searchParams.get('status');
+    const projectId = url.searchParams.get('project_id');
+    const all = [
+      {
+        id: 'scan-1',
+        project_id: 'proj-1',
+        path: '/',
+        status: 'completed',
+        progress: 100,
+        cancel_requested: false,
+        authorized_at: nowIso(),
+        error_code: null,
+        created_at: nowIso(),
+        started_at: nowIso(),
+        finished_at: nowIso(),
+        heartbeat_at: nowIso(),
+      },
+    ] as Array<Record<string, unknown>>;
+    const filtered = all.filter((s) => (!status || s.status === status) && (!projectId || s.project_id === projectId));
+    return {
+      items: filtered,
+      total: filtered.length,
+      page: Number(url.searchParams.get('page') ?? '1'),
+      page_size: Number(url.searchParams.get('page_size') ?? '20'),
     } as T;
   }
   if (path.match(/^\/api\/v1\/scans\/[^/]+$/) && method === 'GET') {

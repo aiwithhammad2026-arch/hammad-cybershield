@@ -144,6 +144,7 @@ async def worker_loop(
                 return
             await asyncio.sleep(poll_interval)
 
+
 def main() -> None:
     try:
         asyncio.run(worker_loop())

@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import asyncio
 from typing import Any, cast
@@ -14,7 +14,11 @@ from app.db.session import get_session_local
 
 
 def _register_and_login(
-    client: TestClient, *, email: str, name: str = "User", password: str = "long-enough-password-123"
+    client: TestClient,
+    *,
+    email: str,
+    name: str = "User",
+    password: str = "long-enough-password-123",
 ) -> tuple[dict[str, Any], str]:
     r = client.post(
         "/api/v1/auth/register",
@@ -35,7 +39,9 @@ def _auth_headers(csrf: str) -> dict[str, str]:
 
 
 def _create_project(client: TestClient, csrf: str, *, name: str, domain: str) -> dict[str, Any]:
-    r = client.post("/api/v1/projects", json={"name": name, "domain": domain}, headers=_auth_headers(csrf))
+    r = client.post(
+        "/api/v1/projects", json={"name": name, "domain": domain}, headers=_auth_headers(csrf)
+    )
     assert r.status_code == 201, r.text
     return cast(dict[str, Any], r.json())
 
@@ -86,18 +92,30 @@ def test_scan_list_filters_pagination_and_sort(app_client: TestClient) -> None:
     _verify_project_dns(app_client, csrf, p1)
     _verify_project_dns(app_client, csrf, p2)
 
-    r1 = app_client.post("/api/v1/scans", json={"project_id": p1["id"], "path": "/", "authorized": True}, headers=_auth_headers(csrf))
+    r1 = app_client.post(
+        "/api/v1/scans",
+        json={"project_id": p1["id"], "path": "/", "authorized": True},
+        headers=_auth_headers(csrf),
+    )
     assert r1.status_code == 202
     s1 = r1.json()["id"]
     # cancel s1 so we can create another on same project
     c1 = app_client.post(f"/api/v1/scans/{s1}/cancel", headers=_auth_headers(csrf))
     assert c1.status_code == 202
 
-    r2 = app_client.post("/api/v1/scans", json={"project_id": p1["id"], "path": "/app", "authorized": True}, headers=_auth_headers(csrf))
+    r2 = app_client.post(
+        "/api/v1/scans",
+        json={"project_id": p1["id"], "path": "/app", "authorized": True},
+        headers=_auth_headers(csrf),
+    )
     assert r2.status_code == 202
     s2 = r2.json()["id"]
 
-    r3 = app_client.post("/api/v1/scans", json={"project_id": p2["id"], "path": "/", "authorized": True}, headers=_auth_headers(csrf))
+    r3 = app_client.post(
+        "/api/v1/scans",
+        json={"project_id": p2["id"], "path": "/", "authorized": True},
+        headers=_auth_headers(csrf),
+    )
     assert r3.status_code == 202
     s3 = r3.json()["id"]
 
@@ -140,12 +158,18 @@ def test_scan_list_filters_pagination_and_sort(app_client: TestClient) -> None:
     assert ids1.isdisjoint(ids2)
 
 
-def test_scan_detail_shape_and_ownership(app_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scan_detail_shape_and_ownership(
+    app_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _, csrf_a = _register_and_login(app_client, email="a@example.com")
     project = _create_project(app_client, csrf_a, name="P", domain="detail.example.com")
     _verify_project_dns(app_client, csrf_a, project)
 
-    create = app_client.post("/api/v1/scans", json={"project_id": project["id"], "path": "/", "authorized": True}, headers=_auth_headers(csrf_a))
+    create = app_client.post(
+        "/api/v1/scans",
+        json={"project_id": project["id"], "path": "/", "authorized": True},
+        headers=_auth_headers(csrf_a),
+    )
     assert create.status_code == 202
     scan_id = create.json()["id"]
 
