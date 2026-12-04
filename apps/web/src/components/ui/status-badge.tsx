@@ -1,7 +1,7 @@
 import { clsx } from 'clsx';
 
-export function StatusBadge({ status }: { status: string }) {
-  const key = status.toLowerCase();
+export function StatusBadge({ status }: { status: string | undefined | null }) {
+  const key = (status ?? 'unknown').toLowerCase();
   return (
     <span
       className={clsx(

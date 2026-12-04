@@ -176,10 +176,36 @@ export async function mockApi<T>(path: string, options: RequestOptions = {}): Pr
       finished_at: nowIso(),
       heartbeat_at: nowIso(),
       checks: [
+        { check_id: 'TLS-001', outcome: 'passed' },
+        { check_id: 'TLS-002', outcome: 'passed' },
+        { check_id: 'TLS-003', outcome: 'passed' },
         { check_id: 'HDR-001', outcome: 'failed' },
+        { check_id: 'HDR-002', outcome: 'passed' },
+        { check_id: 'HDR-003', outcome: 'passed' },
         { check_id: 'HDR-004', outcome: 'passed' },
+        { check_id: 'HDR-005', outcome: 'passed' },
+        { check_id: 'CKE-001', outcome: 'passed' },
+        { check_id: 'CKE-002', outcome: 'passed' },
+        { check_id: 'CKE-003', outcome: 'passed' },
+        { check_id: 'INF-001', outcome: 'passed' },
+        { check_id: 'INF-002', outcome: 'failed' },
       ],
-      findings: [{ id: 'finding-1', severity: 'medium', check_id: 'HDR-001' }],
+      findings: [
+        {
+          id: 'finding-1',
+          project_id: 'proj-1',
+          check_id: 'HDR-001',
+          endpoint: 'https://example.com/',
+          subject: 'strict-transport-security',
+          category: 'headers',
+          severity: 'medium',
+          confidence: 'high',
+          status: 'open',
+          first_seen_at: nowIso(),
+          last_seen_at: nowIso(),
+          evidence: 'Missing Strict-Transport-Security header',
+        },
+      ],
     } as T;
   }
 

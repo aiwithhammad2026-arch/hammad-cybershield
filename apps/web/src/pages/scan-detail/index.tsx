@@ -70,7 +70,7 @@ export function ScanDetailPage() {
 
           <section>
             <h2 className="mb-2 text-base font-semibold">Checks</h2>
-            {scan.checks.length === 0 ? (
+            {(scan.checks ?? []).length === 0 ? (
               <EmptyState title="No checks yet" description="Checks will appear when the scan runs." />
             ) : (
               <div className="overflow-x-auto rounded-[10px] border border-[var(--border)]">
@@ -79,7 +79,7 @@ export function ScanDetailPage() {
                     <tr><th className="p-3">Check</th><th className="p-3">Outcome</th></tr>
                   </thead>
                   <tbody>
-                    {scan.checks.map((c) => (
+                    {(scan.checks ?? []).map((c) => (
                       <tr key={c.check_id} className="border-t border-[var(--border)]">
                         <td className="p-3 font-mono text-xs">{c.check_id}</td>
                         <td className="p-3"><StatusBadge status={c.outcome} /></td>
@@ -93,11 +93,11 @@ export function ScanDetailPage() {
 
           <section>
             <h2 className="mb-2 text-base font-semibold">Findings</h2>
-            {scan.findings.length === 0 ? (
+            {(scan.findings ?? []).length === 0 ? (
               <EmptyState title="No findings" description="No findings were recorded for this scan." />
             ) : (
               <div className="space-y-3">
-                {scan.findings.map((f) => (
+                {(scan.findings ?? []).map((f) => (
                   <div key={f.id} className="rounded-[10px] border border-[var(--border)] p-4 text-sm">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-xs">{f.check_id}</span>

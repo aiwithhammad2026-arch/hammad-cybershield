@@ -14,6 +14,7 @@ from app.scanner.checks import (
     CheckResult,
     check_inf_002,
     check_tls_001,
+    check_tls_002,
     check_tls_003,
     sanitize_evidence,
 )
@@ -286,7 +287,7 @@ async def run_scan(
             )
             return
         tls_cert_problem = False
-        tls_result: CheckResult | None = None
+        probe = None
         if "TLS-001" in remaining:
             remaining.remove("TLS-001")
             try:
@@ -299,9 +300,9 @@ async def run_scan(
                 tls_result = CheckResult(
                     "TLS-001",
                     "error",
-                    "TLS certificate is valid",
+                    "Certificate invalid or expired",
                     "tls",
-                    "medium",
+                    "high",
                     "low",
                     endpoint,
                     "tls",
@@ -310,6 +311,22 @@ async def run_scan(
                 if "budget" in msg or "deadline" in msg or "limit exceeded" in msg:
                     if not await _step(tls_result):
                         return
+                    # TLS-002 also can't run
+                    if "TLS-002" in remaining:
+                        remaining.remove("TLS-002")
+                        await _step(
+                            CheckResult(
+                                "TLS-002",
+                                "error",
+                                "Certificate expires within 30 days",
+                                "tls",
+                                "medium",
+                                "low",
+                                endpoint,
+                                "tls",
+                                sanitize_evidence(str(exc)),
+                            )
+                        )
                     await _mark_remaining(
                         session_local,
                         scan=scan_snapshot,
@@ -328,9 +345,9 @@ async def run_scan(
                 tls_result = CheckResult(
                     "TLS-001",
                     "error",
-                    "TLS certificate is valid",
+                    "Certificate invalid or expired",
                     "tls",
-                    "medium",
+                    "high",
                     "low",
                     endpoint,
                     "tls",
@@ -338,8 +355,40 @@ async def run_scan(
                 )
             if not await _step(tls_result):
                 return
+        # TLS-002 uses the TLS-001 probe
+        if "TLS-002" in remaining:
+            remaining.remove("TLS-002")
+            try:
+                if probe is None:
+                    tls2 = CheckResult(
+                        "TLS-002",
+                        "skipped",
+                        "Certificate expires within 30 days",
+                        "tls",
+                        "medium",
+                        "high",
+                        endpoint,
+                        "tls",
+                        "No certificate info",
+                    )
+                else:
+                    tls2 = check_tls_002(probe, endpoint=endpoint)
+            except Exception as exc:
+                tls2 = CheckResult(
+                    "TLS-002",
+                    "error",
+                    "Certificate expires within 30 days",
+                    "tls",
+                    "medium",
+                    "low",
+                    endpoint,
+                    "tls",
+                    sanitize_evidence(f"Check error: {type(exc).__name__}"),
+                )
+            if not await _step(tls2):
+                return
 
-        # Fetch HTTPS page once and reuse for HDR, CKE, INF-001/003/004
+        # Fetch HTTPS page once and reuse for HDR, CKE, INF-001
         https_page: SafeResponse | None = None
         https_page_error: str | None = None
         https_checks = [
@@ -348,11 +397,10 @@ async def run_scan(
             "HDR-003",
             "HDR-004",
             "HDR-005",
-            "HDR-006",
             "CKE-001",
+            "CKE-002",
+            "CKE-003",
             "INF-001",
-            "INF-003",
-            "INF-004",
         ]
         if await _is_cancelled(session_local, scan_id):
             await _finalize(
@@ -395,11 +443,10 @@ async def run_scan(
                         ("HDR-003", None),
                         ("HDR-004", None),
                         ("HDR-005", None),
-                        ("HDR-006", None),
                         ("CKE-001", None),
+                        ("CKE-002", None),
+                        ("CKE-003", None),
                         ("INF-001", None),
-                        ("INF-003", None),
-                        ("INF-004", None),
                     ]:
                         if cid in remaining:
                             remaining.remove(cid)
@@ -446,11 +493,10 @@ async def run_scan(
                 ("HDR-003", HTTPS_PAGE_CHECKS[2]),
                 ("HDR-004", HTTPS_PAGE_CHECKS[3]),
                 ("HDR-005", HTTPS_PAGE_CHECKS[4]),
-                ("HDR-006", HTTPS_PAGE_CHECKS[5]),
-                ("CKE-001", HTTPS_PAGE_CHECKS[6]),
-                ("INF-001", HTTPS_PAGE_CHECKS[7]),
-                ("INF-003", HTTPS_PAGE_CHECKS[8]),
-                ("INF-004", HTTPS_PAGE_CHECKS[9]),
+                ("CKE-001", HTTPS_PAGE_CHECKS[5]),
+                ("CKE-002", HTTPS_PAGE_CHECKS[6]),
+                ("CKE-003", HTTPS_PAGE_CHECKS[7]),
+                ("INF-001", HTTPS_PAGE_CHECKS[8]),
             ]
             for cid, fn in https_fn_map:
                 if cid not in remaining:

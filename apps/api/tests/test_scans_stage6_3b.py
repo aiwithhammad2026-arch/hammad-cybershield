@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-# mypy: disable-error-code="no-untyped-def,no-untyped-call"
 import asyncio
 import socket
 import ssl
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# mypy: disable-error-code="no-untyped-def,no-untyped-call"
+from pathlib import Path
 from types import TracebackType
 from typing import Any
 
@@ -309,7 +311,6 @@ def _default_https_headers(extra: list[tuple[str, str]] | None = None) -> list[t
         ("X-Frame-Options", "DENY"),
         ("X-Content-Type-Options", "nosniff"),
         ("Referrer-Policy", "no-referrer"),
-        ("Permissions-Policy", "geolocation=()"),
     ]
     if extra:
         headers.extend(extra)
@@ -367,10 +368,14 @@ async def test_e2e_local_https_scan(tmp_path):
 
         async with session_local() as db:
             scan = (
-                await db.execute(
-                    text("SELECT status, progress, error_code FROM scans WHERE id='s1'")
+                (
+                    await db.execute(
+                        text("SELECT status, progress, error_code FROM scans WHERE id='s1'")
+                    )
                 )
-            ).mappings().first()
+                .mappings()
+                .first()
+            )
             assert scan is not None and scan["status"] == "completed"
             assert scan["progress"] == 100
             assert scan["error_code"] is None
@@ -486,11 +491,8 @@ async def test_check_tls001_fail_on_cert_problem(tmp_path):
         "HDR-003",
         "HDR-004",
         "HDR-005",
-        "HDR-006",
         "CKE-001",
         "INF-001",
-        "INF-003",
-        "INF-004",
         "INF-002",
     ]:
         assert outcomes[cid] == "skipped"
@@ -591,7 +593,6 @@ async def test_hdr001_max_age_zero_fails(tmp_path):
             ("X-Frame-Options", "DENY"),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
-            ("Permissions-Policy", "geolocation=()"),
         ]
 
     scan, outcomes, _ = await _run_with_servers(tmp_path, https_handler=HTTPS)
@@ -607,7 +608,6 @@ async def test_hdr002_csp_report_only_does_not_count(tmp_path):
             ("X-Frame-Options", "DENY"),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
-            ("Permissions-Policy", "geolocation=()"),
         ]
 
     scan, outcomes, _ = await _run_with_servers(tmp_path, https_handler=HTTPS)
@@ -623,7 +623,6 @@ async def test_hdr003_xfo_must_be_deny_or_sameorigin(tmp_path):
             ("X-Frame-Options", "ALLOW-FROM https://x"),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
-            ("Permissions-Policy", "geolocation=()"),
         ]
 
     scan, outcomes, _ = await _run_with_servers(tmp_path, https_handler=HTTPS)
@@ -734,7 +733,6 @@ async def test_hostile_response_evidence_sanitized(tmp_path):
             ("X-Frame-Options", html_hdr),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
-            ("Permissions-Policy", "geolocation=()"),
             ("Server", "nginx/" + huge),
         ]
 
@@ -1113,3 +1111,349 @@ async def test_worker_restart_recovers_stale_scan():
         ).first()
         assert row is not None and row[0] == "failed"
         assert row[1] == "WORKER_TIMEOUT"
+
+
+@pytest.mark.asyncio
+async def test_check_id_set_is_exactly_13():
+    from app.scanner.checks import ALL_CHECK_IDS
+
+    assert set(ALL_CHECK_IDS) == {
+        "TLS-001",
+        "TLS-002",
+        "TLS-003",
+        "HDR-001",
+        "HDR-002",
+        "HDR-003",
+        "HDR-004",
+        "HDR-005",
+        "CKE-001",
+        "CKE-002",
+        "CKE-003",
+        "INF-001",
+        "INF-002",
+    }
+    assert len(ALL_CHECK_IDS) == 13
+
+
+@pytest.mark.asyncio
+async def test_finished_scan_has_exactly_13_check_rows(tmp_path):
+    cert, key = _make_cert(tmp_path)
+    trust_ctx = ssl.create_default_context(cafile=cert)
+
+    class HTTPS(_Handler):
+        response_headers = _default_https_headers()
+
+        def do_GET(self):
+            type(self).request_paths.append(self.path)
+            if self.path == "/.well-known/security.txt":
+                body = b"Contact: mailto:a@b.com\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            body = b"ok"
+            self.send_response(200)
+            for k, v in self.response_headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class HTTP(_Handler):
+        def do_GET(self):
+            type(self).request_paths.append(self.path)
+            self.send_response(301)
+            self.send_header("Location", "https://example.com/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    https_srv, https_port = _start_https_server(HTTPS, cert=cert, key=key)
+    http_srv, http_port = _start_http_server(HTTP)
+    try:
+        await _seed_verified_project(domain="example.com", token="tok123")
+        await _insert_running_scan("s13", "p1", "/")
+        hooks = ScanRunHooks(
+            resolver=FakeResolver(txt=["cybershield-verify=tok123"]),
+            transport_factory=_make_transport_factory(http_port, https_port, trust_ctx),
+            tls_context_factory=lambda host: trust_ctx,
+            tls_port=https_port,
+            tls_connect_ip="127.0.0.1",
+        )
+        session_local = get_session_local()
+        await execute_scan("s13", session_local, hooks=hooks)
+        async with session_local() as db:
+            rows = (
+                await db.execute(
+                    text("SELECT check_id FROM scan_checks WHERE scan_id='s13' ORDER BY check_id")
+                )
+            ).fetchall()
+            ids = [r[0] for r in rows]
+            assert len(ids) == 13
+            assert set(ids) == {
+                "TLS-001",
+                "TLS-002",
+                "TLS-003",
+                "HDR-001",
+                "HDR-002",
+                "HDR-003",
+                "HDR-004",
+                "HDR-005",
+                "CKE-001",
+                "CKE-002",
+                "CKE-003",
+                "INF-001",
+                "INF-002",
+            }
+    finally:
+        https_srv.shutdown()
+        http_srv.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_tls002_pass_fail_skipped(tmp_path):
+    # pass: cert valid, days_left >= 30 (default _make_cert makes 30 days, so >=30; may be 29 depending on timing - make 60 days)
+    cert, key = _make_cert(tmp_path, dns_names=["example.com"])
+    # remake with longer validity by patching? easier: use existing _make_cert which sets 30 days; days_left could be 29. Let's create a cert with 60 days.
+    # quick: just create via cryptography directly
+    import datetime as dt
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    k = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")])
+    cert_obj = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(k.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(dt.datetime.now(dt.UTC) - dt.timedelta(days=1))
+        .not_valid_after(dt.datetime.now(dt.UTC) + dt.timedelta(days=60))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("example.com")]), critical=False)
+        .sign(k, hashes.SHA256())
+    )
+    Path(key).write_bytes(
+        k.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
+    Path(cert).write_bytes(cert_obj.public_bytes(serialization.Encoding.PEM))
+    trust_ctx = ssl.create_default_context(cafile=cert)
+
+    class HTTPS(_Handler):
+        response_headers = _default_https_headers()
+
+        def do_GET(self):
+            type(self).request_paths.append(self.path)
+            if self.path == "/.well-known/security.txt":
+                body = b"Contact: a@b.com\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            body = b"ok"
+            self.send_response(200)
+            for k, v in self.response_headers:
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class HTTP(_Handler):
+        def do_GET(self):
+            type(self).request_paths.append(self.path)
+            self.send_response(301)
+            self.send_header("Location", "https://example.com/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    https_srv, https_port = _start_https_server(HTTPS, cert=cert, key=key)
+    http_srv, http_port = _start_http_server(HTTP)
+    try:
+        await _seed_verified_project(domain="example.com", token="tok123")
+        await _insert_running_scan("tls2p", "p1", "/")
+        hooks = ScanRunHooks(
+            resolver=FakeResolver(txt=["cybershield-verify=tok123"]),
+            transport_factory=_make_transport_factory(http_port, https_port, trust_ctx),
+            tls_context_factory=lambda host: trust_ctx,
+            tls_port=https_port,
+            tls_connect_ip="127.0.0.1",
+        )
+        await execute_scan("tls2p", get_session_local(), hooks=hooks)
+        sl = get_session_local()
+        async with sl() as db:
+            row = (
+                await db.execute(
+                    text(
+                        "SELECT outcome FROM scan_checks WHERE scan_id='tls2p' AND check_id='TLS-002'"
+                    )
+                )
+            ).first()
+            assert row is not None and row[0] == "passed"
+    finally:
+        https_srv.shutdown()
+        http_srv.shutdown()
+
+    # fail: expires within 30 days
+    cert2 = tmp_path / "cert2.pem"
+    key2 = tmp_path / "key2.pem"
+    k2 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "example.com")])
+    cert_obj2 = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(k2.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(dt.datetime.now(dt.UTC) - dt.timedelta(days=1))
+        .not_valid_after(dt.datetime.now(dt.UTC) + dt.timedelta(days=10))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("example.com")]), critical=False)
+        .sign(k2, hashes.SHA256())
+    )
+    key2.write_bytes(
+        k2.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
+    cert2.write_bytes(cert_obj2.public_bytes(serialization.Encoding.PEM))
+    trust_ctx2 = ssl.create_default_context(cafile=str(cert2))
+    https_srv2, https_port2 = _start_https_server(HTTPS, cert=str(cert2), key=str(key2))
+    http_srv2, http_port2 = _start_http_server(HTTP)
+    try:
+        await _seed_verified_project(domain="example.com", token="tok123")
+        await _insert_running_scan("tls2f", "p1", "/")
+        hooks = ScanRunHooks(
+            resolver=FakeResolver(txt=["cybershield-verify=tok123"]),
+            transport_factory=_make_transport_factory(http_port2, https_port2, trust_ctx2),
+            tls_context_factory=lambda host: trust_ctx2,
+            tls_port=https_port2,
+            tls_connect_ip="127.0.0.1",
+        )
+        await execute_scan("tls2f", get_session_local(), hooks=hooks)
+        sl = get_session_local()
+        async with sl() as db:
+            row = (
+                await db.execute(
+                    text(
+                        "SELECT outcome FROM scan_checks WHERE scan_id='tls2f' AND check_id='TLS-002'"
+                    )
+                )
+            ).first()
+            assert row is not None and row[0] == "failed"
+    finally:
+        https_srv2.shutdown()
+        http_srv2.shutdown()
+
+    # skipped: no cert info (unreachable) - use closed port
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    dead = https_port = closed.getsockname()[1]
+    closed.close()
+    # but we need a working scan otherwise; easier to just check directly via engine behavior by making probe unreachable
+    await _seed_verified_project(domain="example.com", token="tok123")
+    await _insert_running_scan("tls2s", "p1", "/")
+    # use a bad tls port but working http? No, https fetch will also fail. Simpler: call check directly not needed; use engine with unreachable tls.
+    # Build a scenario: tls probe unreachable -> TLS-002 skipped. We'll use tls_connect_ip to closed port.
+    https_srv3, https_port3 = _start_https_server(HTTPS, cert=str(cert2), key=str(key2))
+    http_srv3, http_port3 = _start_http_server(HTTP)
+    try:
+        hooks = ScanRunHooks(
+            resolver=FakeResolver(txt=["cybershield-verify=tok123"]),
+            transport_factory=_make_transport_factory(http_port3, https_port3, trust_ctx2),
+            tls_context_factory=lambda host: trust_ctx2,
+            tls_port=dead,
+            tls_connect_ip="127.0.0.1",
+        )
+        await execute_scan("tls2s", get_session_local(), hooks=hooks)
+        sl = get_session_local()
+        async with sl() as db:
+            row = (
+                await db.execute(
+                    text(
+                        "SELECT outcome FROM scan_checks WHERE scan_id='tls2s' AND check_id='TLS-002'"
+                    )
+                )
+            ).first()
+            assert row is not None and row[0] == "skipped"
+    finally:
+        https_srv3.shutdown()
+        http_srv3.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_cke002_likely_session_cookie_httponly(tmp_path):
+    # no cookies -> passed
+    class HTTPS(_Handler):
+        response_headers = _default_https_headers()
+
+    scan, outcomes, _ = await _run_with_servers(tmp_path, https_handler=HTTPS)
+    assert outcomes["CKE-002"] == "passed"
+
+    # likely session cookie missing HttpOnly -> failed, evidence has name+flags only
+    secret = "SECRET_VALUE"
+
+    class HTTPSBad(_Handler):
+        response_headers = _default_https_headers(
+            [("Set-Cookie", f"sessionid={secret}; Secure; SameSite=Lax")]
+        )
+
+    scan2, outcomes2, findings2 = await _run_with_servers(tmp_path, https_handler=HTTPSBad)
+    assert outcomes2["CKE-002"] == "failed"
+    cke2 = [f for f in findings2 if f[0] == "CKE-002"]
+    assert cke2
+    for f in cke2:
+        ev = str(f[1])
+        assert "SECRET_VALUE" not in ev
+        assert "sessionid" in ev
+
+    # likely session cookie with HttpOnly -> passed
+    class HTTPSGood(_Handler):
+        response_headers = _default_https_headers(
+            [("Set-Cookie", f"sessionid={secret}; Secure; HttpOnly; SameSite=Lax")]
+        )
+
+    scan3, outcomes3, _ = await _run_with_servers(tmp_path, https_handler=HTTPSGood)
+    assert outcomes3["CKE-002"] == "passed"
+
+
+@pytest.mark.asyncio
+async def test_cke003_cookie_missing_samesite(tmp_path):
+    # no cookies -> passed
+    class HTTPS(_Handler):
+        response_headers = _default_https_headers()
+
+    scan, outcomes, _ = await _run_with_servers(tmp_path, https_handler=HTTPS)
+    assert outcomes["CKE-003"] == "passed"
+
+    # missing SameSite -> failed
+    secret = "SECRET_SAMESITE"
+
+    class HTTPSBad(_Handler):
+        response_headers = _default_https_headers(
+            [("Set-Cookie", f"sid={secret}; Secure; HttpOnly")]
+        )
+
+    scan2, outcomes2, findings2 = await _run_with_servers(tmp_path, https_handler=HTTPSBad)
+    assert outcomes2["CKE-003"] == "failed"
+    for f in findings2:
+        assert "SECRET_SAMESITE" not in str(f[1])
+
+    # has SameSite -> passed
+    class HTTPSGood(_Handler):
+        response_headers = _default_https_headers(
+            [("Set-Cookie", f"sid={secret}; Secure; HttpOnly; SameSite=Strict")]
+        )
+
+    scan3, outcomes3, _ = await _run_with_servers(tmp_path, https_handler=HTTPSGood)
+    assert outcomes3["CKE-003"] == "passed"

@@ -6,11 +6,7 @@ from dataclasses import dataclass
 
 import httpx2
 
-from app.scanner.client import (
-    SafeResponse,
-    TlsProbeResult,
-    parse_set_cookie_headers,
-)
+from app.scanner.client import SafeResponse, TlsProbeResult, parse_set_cookie_headers
 
 
 @dataclass(frozen=True)
@@ -74,29 +70,82 @@ def check_tls_001(probe: TlsProbeResult, *, endpoint: str) -> CheckResult:
             f"Certificate OK; not_after={probe.not_after or 'unknown'}; "
             f"issuer={probe.issuer or 'unknown'}"
         )
-        severity = "info"
     elif probe.error_category in cert_problem:
         outcome = "failed"
         evidence = f"Certificate problem: {probe.error_category}"
-        severity = "high"
     elif probe.error_category in {"timeout", "unreachable"}:
         outcome = "error"
         evidence = f"TLS probe {probe.error_category}"
-        severity = "medium"
     else:
         outcome = "error"
         evidence = f"TLS probe error: {probe.error_category or 'unknown'}"
-        severity = "medium"
     return CheckResult(
         check_id="TLS-001",
         outcome=outcome,
-        title="TLS certificate is valid",
+        title="Certificate invalid or expired",
         category="tls",
-        severity=severity,
+        severity="high",
         confidence="high",
         endpoint=endpoint,
         subject="tls",
         evidence=sanitize_evidence(evidence),
+    )
+
+
+def check_tls_002(probe: TlsProbeResult, *, endpoint: str) -> CheckResult:
+    """Uses TLS-001 probe: days_left under 30 fails, skipped if no certificate info."""
+    cert_problem = {"expired", "hostname_mismatch", "untrusted", "self_signed"}
+    if probe.error_category in cert_problem or probe.error_category in {"timeout", "unreachable"}:
+        # no reliable certificate info
+        return CheckResult(
+            check_id="TLS-002",
+            outcome="skipped",
+            title="Certificate expires within 30 days",
+            category="tls",
+            severity="medium",
+            confidence="high",
+            endpoint=endpoint,
+            subject="tls",
+            evidence=sanitize_evidence(f"No certificate info: {probe.error_category}"),
+        )
+    if probe.days_left is None:
+        return CheckResult(
+            check_id="TLS-002",
+            outcome="skipped",
+            title="Certificate expires within 30 days",
+            category="tls",
+            severity="medium",
+            confidence="high",
+            endpoint=endpoint,
+            subject="tls",
+            evidence="No certificate expiry info",
+        )
+    if probe.days_left < 30:
+        return CheckResult(
+            check_id="TLS-002",
+            outcome="failed",
+            title="Certificate expires within 30 days",
+            category="tls",
+            severity="medium",
+            confidence="high",
+            endpoint=endpoint,
+            subject="tls",
+            evidence=sanitize_evidence(
+                f"days_left={probe.days_left}; not_after={probe.not_after or 'unknown'}"
+            ),
+        )
+    return CheckResult(
+        check_id="TLS-002",
+        outcome="passed",
+        title="Certificate expires within 30 days",
+        category="tls",
+        severity="medium",
+        confidence="high",
+        endpoint=endpoint,
+        subject="tls",
+        evidence=sanitize_evidence(
+            f"days_left={probe.days_left}; not_after={probe.not_after or 'unknown'}"
+        ),
     )
 
 
@@ -105,13 +154,12 @@ def check_tls_003(
 ) -> CheckResult:
     """HTTP -> HTTPS redirect check. Uses no-follow response."""
     if error is not None:
-        # connection refused / timeout -> skipped per rules
         outcome = "skipped"
         evidence = f"HTTP request not completed: {error}"
         return CheckResult(
             "TLS-003",
             outcome,
-            "HTTP redirects to HTTPS",
+            "HTTP does not redirect to HTTPS",
             "tls",
             "medium",
             "high",
@@ -126,9 +174,9 @@ def check_tls_003(
         return CheckResult(
             "TLS-003",
             "passed",
-            "HTTP redirects to HTTPS",
+            "HTTP does not redirect to HTTPS",
             "tls",
-            "info",
+            "medium",
             "high",
             endpoint,
             "http",
@@ -138,7 +186,7 @@ def check_tls_003(
         return CheckResult(
             "TLS-003",
             "failed",
-            "HTTP redirects to HTTPS",
+            "HTTP does not redirect to HTTPS",
             "tls",
             "medium",
             "high",
@@ -147,11 +195,10 @@ def check_tls_003(
             sanitize_evidence(f"{status} redirect to {loc or 'unknown'}"),
         )
     if 200 <= status < 400:
-        # HTTP serves content
         return CheckResult(
             "TLS-003",
             "failed",
-            "HTTP redirects to HTTPS",
+            "HTTP does not redirect to HTTPS",
             "tls",
             "medium",
             "high",
@@ -159,11 +206,10 @@ def check_tls_003(
             "http",
             sanitize_evidence(f"HTTP served content with status {status}"),
         )
-    # unexpected status
     return CheckResult(
         "TLS-003",
         "error",
-        "HTTP redirects to HTTPS",
+        "HTTP does not redirect to HTTPS",
         "tls",
         "medium",
         "medium",
@@ -182,7 +228,7 @@ def check_hdr_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-001",
             "failed",
-            "HSTS header present",
+            "HSTS missing",
             "headers",
             "medium",
             "high",
@@ -190,13 +236,12 @@ def check_hdr_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
             "strict-transport-security",
             "Missing Strict-Transport-Security header",
         )
-    # max-age=0 fails
     m = re.search(r"max-age\s*=\s*(\d+)", hsts, flags=re.IGNORECASE)
     if not m:
         return CheckResult(
             "HDR-001",
             "failed",
-            "HSTS header present",
+            "HSTS missing",
             "headers",
             "medium",
             "high",
@@ -208,7 +253,7 @@ def check_hdr_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-001",
             "failed",
-            "HSTS header present",
+            "HSTS missing",
             "headers",
             "medium",
             "high",
@@ -219,9 +264,9 @@ def check_hdr_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
     return CheckResult(
         "HDR-001",
         "passed",
-        "HSTS header present",
+        "HSTS missing",
         "headers",
-        "info",
+        "medium",
         "high",
         endpoint,
         "strict-transport-security",
@@ -232,14 +277,13 @@ def check_hdr_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
 def check_hdr_002(response: SafeResponse, *, endpoint: str) -> CheckResult:
     csp = _header(response.headers, "content-security-policy")
     report_only = _header(response.headers, "content-security-policy-report-only")
-    # Report-Only does not count
     if csp and csp.strip():
         return CheckResult(
             "HDR-002",
             "passed",
-            "Content-Security-Policy present",
+            "Content-Security-Policy missing",
             "headers",
-            "info",
+            "medium",
             "high",
             endpoint,
             "content-security-policy",
@@ -249,7 +293,7 @@ def check_hdr_002(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-002",
             "failed",
-            "Content-Security-Policy present",
+            "Content-Security-Policy missing",
             "headers",
             "medium",
             "high",
@@ -260,7 +304,7 @@ def check_hdr_002(response: SafeResponse, *, endpoint: str) -> CheckResult:
     return CheckResult(
         "HDR-002",
         "failed",
-        "Content-Security-Policy present",
+        "Content-Security-Policy missing",
         "headers",
         "medium",
         "high",
@@ -276,9 +320,9 @@ def check_hdr_003(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-003",
             "failed",
-            "X-Frame-Options set",
+            "No clickjacking protection",
             "headers",
-            "medium",
+            "low",
             "high",
             endpoint,
             "x-frame-options",
@@ -289,9 +333,9 @@ def check_hdr_003(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-003",
             "passed",
-            "X-Frame-Options set",
+            "No clickjacking protection",
             "headers",
-            "info",
+            "low",
             "high",
             endpoint,
             "x-frame-options",
@@ -300,9 +344,9 @@ def check_hdr_003(response: SafeResponse, *, endpoint: str) -> CheckResult:
     return CheckResult(
         "HDR-003",
         "failed",
-        "X-Frame-Options set",
+        "No clickjacking protection",
         "headers",
-        "medium",
+        "low",
         "high",
         endpoint,
         "x-frame-options",
@@ -316,9 +360,9 @@ def check_hdr_004(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-004",
             "passed",
-            "X-Content-Type-Options nosniff",
+            "`X-Content-Type-Options` missing",
             "headers",
-            "info",
+            "low",
             "high",
             endpoint,
             "x-content-type-options",
@@ -328,7 +372,7 @@ def check_hdr_004(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-004",
             "failed",
-            "X-Content-Type-Options nosniff",
+            "`X-Content-Type-Options` missing",
             "headers",
             "low",
             "high",
@@ -339,7 +383,7 @@ def check_hdr_004(response: SafeResponse, *, endpoint: str) -> CheckResult:
     return CheckResult(
         "HDR-004",
         "failed",
-        "X-Content-Type-Options nosniff",
+        "`X-Content-Type-Options` missing",
         "headers",
         "low",
         "high",
@@ -355,7 +399,7 @@ def check_hdr_005(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "HDR-005",
             "passed",
-            "Referrer-Policy present",
+            "Referrer-Policy missing",
             "headers",
             "info",
             "high",
@@ -366,9 +410,9 @@ def check_hdr_005(response: SafeResponse, *, endpoint: str) -> CheckResult:
     return CheckResult(
         "HDR-005",
         "failed",
-        "Referrer-Policy present",
+        "Referrer-Policy missing",
         "headers",
-        "low",
+        "info",
         "high",
         endpoint,
         "referrer-policy",
@@ -376,34 +420,7 @@ def check_hdr_005(response: SafeResponse, *, endpoint: str) -> CheckResult:
     )
 
 
-def check_hdr_006(response: SafeResponse, *, endpoint: str) -> CheckResult:
-    pp = _header(response.headers, "permissions-policy")
-    if pp and pp.strip():
-        return CheckResult(
-            "HDR-006",
-            "passed",
-            "Permissions-Policy present",
-            "headers",
-            "info",
-            "high",
-            endpoint,
-            "permissions-policy",
-            sanitize_evidence(f"Permissions-Policy: {pp[:200]}"),
-        )
-    return CheckResult(
-        "HDR-006",
-        "failed",
-        "Permissions-Policy present",
-        "headers",
-        "low",
-        "high",
-        endpoint,
-        "permissions-policy",
-        "Missing Permissions-Policy header",
-    )
-
-
-# --- Cookie check ---
+# --- Cookie checks ---
 
 
 def check_cke_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
@@ -412,9 +429,9 @@ def check_cke_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "CKE-001",
             "passed",
-            "Cookie security flags",
+            "Cookie missing `Secure`",
             "cookies",
-            "info",
+            "medium",
             "high",
             endpoint,
             "cookies",
@@ -422,39 +439,142 @@ def check_cke_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
         )
     issues: list[str] = []
     for c in cookies:
-        missing: list[str] = []
         if not c.secure:
-            missing.append("Secure")
-        if not c.httponly:
-            missing.append("HttpOnly")
-        if not c.samesite:
-            missing.append("SameSite")
-        if missing:
-            issues.append(f"{c.name}: missing {', '.join(missing)}")
+            issues.append(f"{c.name}: missing Secure")
     if issues:
-        evidence = "; ".join(issues)
         return CheckResult(
             "CKE-001",
             "failed",
-            "Cookie security flags",
+            "Cookie missing `Secure`",
             "cookies",
             "medium",
             "high",
             endpoint,
             "cookies",
-            sanitize_evidence(evidence),
+            sanitize_evidence("; ".join(issues)),
         )
     names = ", ".join(c.name for c in cookies)
     return CheckResult(
         "CKE-001",
         "passed",
-        "Cookie security flags",
+        "Cookie missing `Secure`",
         "cookies",
-        "info",
+        "medium",
         "high",
         endpoint,
         "cookies",
-        sanitize_evidence(f"Cookies with flags: {names}"),
+        sanitize_evidence(f"Cookies with Secure: {names}"),
+    )
+
+
+_SESSION_NAME_RE = re.compile(r"(session|sessid|sid|auth|token|jwt|login)", re.IGNORECASE)
+
+
+def check_cke_002(response: SafeResponse, *, endpoint: str) -> CheckResult:
+    cookies = parse_set_cookie_headers(response.headers)
+    if not cookies:
+        return CheckResult(
+            "CKE-002",
+            "passed",
+            "Likely session cookie missing `HttpOnly`",
+            "cookies",
+            "medium",
+            "high",
+            endpoint,
+            "cookies",
+            "No cookies set",
+        )
+    likely = [c for c in cookies if _SESSION_NAME_RE.search(c.name)]
+    if not likely:
+        return CheckResult(
+            "CKE-002",
+            "passed",
+            "Likely session cookie missing `HttpOnly`",
+            "cookies",
+            "medium",
+            "high",
+            endpoint,
+            "cookies",
+            "No likely session cookies",
+        )
+    issues: list[str] = []
+    for c in likely:
+        if not c.httponly:
+            flags = []
+            if c.secure:
+                flags.append("Secure")
+            if c.samesite:
+                flags.append(f"SameSite={c.samesite}")
+            flag_str = ", ".join(flags) if flags else "no flags"
+            issues.append(f"{c.name}: missing HttpOnly ({flag_str})")
+    if issues:
+        return CheckResult(
+            "CKE-002",
+            "failed",
+            "Likely session cookie missing `HttpOnly`",
+            "cookies",
+            "medium",
+            "high",
+            endpoint,
+            "cookies",
+            sanitize_evidence("; ".join(issues)),
+        )
+    return CheckResult(
+        "CKE-002",
+        "passed",
+        "Likely session cookie missing `HttpOnly`",
+        "cookies",
+        "medium",
+        "high",
+        endpoint,
+        "cookies",
+        sanitize_evidence(
+            "Likely session cookies have HttpOnly: " + ", ".join(c.name for c in likely)
+        ),
+    )
+
+
+def check_cke_003(response: SafeResponse, *, endpoint: str) -> CheckResult:
+    cookies = parse_set_cookie_headers(response.headers)
+    if not cookies:
+        return CheckResult(
+            "CKE-003",
+            "passed",
+            "Cookie missing `SameSite`",
+            "cookies",
+            "low",
+            "high",
+            endpoint,
+            "cookies",
+            "No cookies set",
+        )
+    issues: list[str] = []
+    for c in cookies:
+        if not c.samesite:
+            issues.append(f"{c.name}: missing SameSite")
+    if issues:
+        return CheckResult(
+            "CKE-003",
+            "failed",
+            "Cookie missing `SameSite`",
+            "cookies",
+            "low",
+            "high",
+            endpoint,
+            "cookies",
+            sanitize_evidence("; ".join(issues)),
+        )
+    names = ", ".join(c.name for c in cookies)
+    return CheckResult(
+        "CKE-003",
+        "passed",
+        "Cookie missing `SameSite`",
+        "cookies",
+        "low",
+        "high",
+        endpoint,
+        "cookies",
+        sanitize_evidence(f"Cookies with SameSite: {names}"),
     )
 
 
@@ -474,15 +594,14 @@ def check_inf_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
         return CheckResult(
             "INF-001",
             "failed",
-            "Server version disclosure",
+            "Server version disclosed",
             "disclosure",
-            "low",
+            "info",
             "high",
             endpoint,
             "server-version",
             sanitize_evidence("; ".join(disclosures)),
         )
-    # present but no version number = pass
     evidence = "No version number disclosed"
     if server or xpb:
         parts = []
@@ -494,7 +613,7 @@ def check_inf_001(response: SafeResponse, *, endpoint: str) -> CheckResult:
     return CheckResult(
         "INF-001",
         "passed",
-        "Server version disclosure",
+        "Server version disclosed",
         "disclosure",
         "info",
         "high",
@@ -512,9 +631,9 @@ def check_inf_002(
         return CheckResult(
             "INF-002",
             "error",
-            "security.txt present",
+            "`security.txt` not found",
             "disclosure",
-            "low",
+            "info",
             "medium",
             endpoint,
             "/.well-known/security.txt",
@@ -525,9 +644,9 @@ def check_inf_002(
         return CheckResult(
             "INF-002",
             "failed",
-            "security.txt present",
+            "`security.txt` not found",
             "disclosure",
-            "low",
+            "info",
             "high",
             endpoint,
             "/.well-known/security.txt",
@@ -542,7 +661,7 @@ def check_inf_002(
         return CheckResult(
             "INF-002",
             "passed",
-            "security.txt present",
+            "`security.txt` not found",
             "disclosure",
             "info",
             "high",
@@ -553,70 +672,13 @@ def check_inf_002(
     return CheckResult(
         "INF-002",
         "failed",
-        "security.txt present",
-        "disclosure",
-        "low",
-        "high",
-        endpoint,
-        "/.well-known/security.txt",
-        "200 response missing Contact line",
-    )
-
-
-def check_inf_003(response: SafeResponse, *, endpoint: str) -> CheckResult:
-    """X-Powered-By header disclosure."""
-    xpb = _header(response.headers, "x-powered-by")
-    if xpb and xpb.strip():
-        return CheckResult(
-            "INF-003",
-            "failed",
-            "X-Powered-By header disclosed",
-            "disclosure",
-            "low",
-            "high",
-            endpoint,
-            "x-powered-by",
-            sanitize_evidence(f"X-Powered-By: {xpb}"),
-        )
-    return CheckResult(
-        "INF-003",
-        "passed",
-        "X-Powered-By header disclosed",
+        "`security.txt` not found",
         "disclosure",
         "info",
         "high",
         endpoint,
-        "x-powered-by",
-        "No X-Powered-By header",
-    )
-
-
-def check_inf_004(response: SafeResponse, *, endpoint: str) -> CheckResult:
-    """Server header disclosure (software name)."""
-    server = _header(response.headers, "server")
-    if not server or not server.strip():
-        return CheckResult(
-            "INF-004",
-            "passed",
-            "Server header disclosed",
-            "disclosure",
-            "info",
-            "high",
-            endpoint,
-            "server",
-            "No Server header",
-        )
-    # Any non-empty server header is a minor disclosure (version case also covered by INF-001).
-    return CheckResult(
-        "INF-004",
-        "failed",
-        "Server header disclosed",
-        "disclosure",
-        "low",
-        "high",
-        endpoint,
-        "server",
-        sanitize_evidence(f"Server: {server}"),
+        "/.well-known/security.txt",
+        "200 response missing Contact line",
     )
 
 
@@ -627,24 +689,23 @@ HTTPS_PAGE_CHECKS = [
     check_hdr_003,
     check_hdr_004,
     check_hdr_005,
-    check_hdr_006,
     check_cke_001,
+    check_cke_002,
+    check_cke_003,
     check_inf_001,
-    check_inf_003,
-    check_inf_004,
 ]
 ALL_CHECK_IDS = [
     "TLS-001",
+    "TLS-002",
     "TLS-003",
     "HDR-001",
     "HDR-002",
     "HDR-003",
     "HDR-004",
     "HDR-005",
-    "HDR-006",
     "CKE-001",
+    "CKE-002",
+    "CKE-003",
     "INF-001",
     "INF-002",
-    "INF-003",
-    "INF-004",
 ]
