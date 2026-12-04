@@ -12,6 +12,16 @@ import { LoadingSkeleton } from '../../components/ui/loading-skeleton';
 import { PageHeader } from '../../components/ui/page-header';
 import { StatusBadge } from '../../components/ui/status-badge';
 
+const SCAN_ERROR_MESSAGES: Record<string, string> = {
+  REVERIFY_FAILED: 'We could not re-verify your domain. Check your DNS record or verification file, then try again.',
+  WORKER_TIMEOUT: 'The scan worker stopped responding. Please try again.',
+};
+
+function friendlyScanError(code: string | null | undefined): string | null {
+  if (!code) return null;
+  return SCAN_ERROR_MESSAGES[code] ?? 'The scan could not be completed. Please try again.';
+}
+
 function formatApiError(err: unknown): string {
   if (isApiError(err)) {
     if (err.code === 'DOMAIN_NOT_VERIFIED') return 'Verify this domain before scanning.';
@@ -38,6 +48,7 @@ export function ScannerPage() {
   const [queuedSince, setQueuedSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const submitLock = useRef(false);
+  const didAutoSelectProject = useRef(false);
 
   const projectsQuery = useQuery({
     queryKey: ['projects', 'scanner'],
@@ -49,8 +60,9 @@ export function ScannerPage() {
   const unverifiedProjects = useMemo(() => projects.filter((p) => !p.verified_at), [projects]);
 
   useEffect(() => {
-    if (!projectId && verifiedProjects.length > 0) {
+    if (!didAutoSelectProject.current && !projectId && verifiedProjects.length > 0) {
       setProjectId(verifiedProjects[0].id);
+      didAutoSelectProject.current = true;
     }
   }, [projectId, verifiedProjects]);
 
@@ -221,7 +233,7 @@ export function ScannerPage() {
             {formError && <div role="alert" className="text-sm text-[var(--critical)]">{formError}</div>}
 
             <div className="flex flex-wrap gap-2">
-              <Button type="submit" disabled={createMutation.isPending || submitLock.current || verifiedProjects.length === 0}>
+              <Button type="submit" disabled={createMutation.isPending || submitLock.current || !projectId || !authorized}>
                 {createMutation.isPending ? 'Starting...' : 'Start scan'}
               </Button>
               {activeScanId ? <Link className="inline-flex items-center text-sm underline" to={`/scans/${activeScanId}`}>View scan details</Link> : null}
@@ -255,8 +267,8 @@ export function ScannerPage() {
                 </div>
               )}
 
-              {activeScan.error_code ? (
-                <div className="text-[var(--critical)]" role="status">Scan error: <span className="font-mono">{activeScan.error_code}</span></div>
+              {friendlyScanError(activeScan.error_code) ? (
+                <div className="text-[var(--critical)]" role="status">{friendlyScanError(activeScan.error_code)}</div>
               ) : null}
 
               <div className="flex flex-wrap gap-2">

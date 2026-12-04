@@ -54,5 +54,14 @@ npm install
 npm run dev
 ```
 
+## First real scan (GitHub Pages)
+> Warning: scan only a site you own or have explicit written permission to test.
+
+1. **Create a site you control.** A GitHub Pages site works well for a first test.
+2. **Publish the verification file.** In your Pages repo, add `.nojekyll` (an empty file) so the `.well-known` folder is published. Then create `.well-known/cybershield.txt` containing only your project verification token.
+3. **Create and verify the project.** In CyberShield, go to Projects, add your domain (for example `username.github.io`), open the project, and use **File verification**. CyberShield checks `https://<your-domain>/.well-known/cybershield.txt` over HTTPS.
+4. **Start the worker and scan.** Run the API, worker, and web as shown above. Open Scanner, pick the verified project, confirm you are authorized, and start the scan.
+5. **Review results.** Open Scan History / Scan Detail to see check outcomes, evidence, and fix advice. Scanned text is shown as plain text.
+
 ## Responsible use
 Scan only systems you own or have written permission to test. A clean result does not mean a site is secure: v1 checks a limited list.

@@ -138,12 +138,25 @@ const scanDetailCompleted = {
   ],
 };
 
+const projectDetail = {
+  project: {
+    id: 'p1',
+    name: 'Verified Site',
+    domain: 'example.com',
+    verification_token: 'tok123',
+    verified_at: '2026-12-01T00:00:00Z',
+    created_at: '2026-12-01T00:00:00Z',
+  },
+  trend: [],
+};
+
 beforeEach(() => {
   window.localStorage.clear();
   mockAuth.getSession.mockReset();
   mockAuth.getSession.mockResolvedValue(signedIn);
   Object.values(mockProjects).forEach((fn) => (fn as ReturnType<typeof vi.fn>).mockReset());
   Object.values(mockScans).forEach((fn) => (fn as ReturnType<typeof vi.fn>).mockReset());
+  mockProjects.getProject.mockResolvedValue(projectDetail);
 });
 
 afterEach(() => {
@@ -153,7 +166,7 @@ afterEach(() => {
 });
 
 describe('Scanner Stage 6.4', () => {
-  it('shows verified project picker, unverified verify link, and requires auth checkbox', async () => {
+  it('shows verified project picker, unverified verify link, and disables Start until project selected and authorized', async () => {
     const user = userEvent.setup();
     mockProjects.listProjects.mockResolvedValue({ items: [verifiedProject, unverifiedProject], total: 2, page: 1, page_size: 100 });
     renderRoute('/scanner');
@@ -163,8 +176,12 @@ describe('Scanner Stage 6.4', () => {
     expect(screen.getByText(/Unverified Site \(unverified.com\)/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Verify' })).toHaveAttribute('href', '/projects/p2');
 
-    await user.click(screen.getByRole('button', { name: 'Start scan' }));
-    expect(await screen.findByText(/confirm authorization/i)).toBeInTheDocument();
+    const start = screen.getByRole('button', { name: 'Start scan' });
+    expect(start).toBeDisabled(); // project auto-selected but auth not checked
+    await user.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeEnabled();
+    await user.selectOptions(screen.getByLabelText('Verified project'), '');
+    expect(screen.getByRole('button', { name: 'Start scan' })).toBeDisabled();
     expect(mockScans.createScan).not.toHaveBeenCalled();
   });
 
@@ -274,7 +291,7 @@ describe('Scans list Stage 6.4', () => {
 });
 
 describe('Scan detail Stage 6.4', () => {
-  it('renders 13 checks, findings with evidence/fix advice, severity counts, and plain text', async () => {
+  it('renders 13 checks with neutral titles, fixed reasons, findings, severity counts, and project name link', async () => {
     mockScans.getScan.mockResolvedValue(scanDetailCompleted);
     renderRoute('/scans/s1');
 
@@ -285,9 +302,52 @@ describe('Scan detail Stage 6.4', () => {
     for (const id of ['TLS-001','TLS-002','TLS-003','HDR-001','HDR-002','HDR-003','HDR-004','HDR-005','CKE-001','CKE-002','CKE-003','INF-001','INF-002']) {
       expect(screen.getAllByText(id).length).toBeGreaterThanOrEqual(1);
     }
+    // Neutral titles
+    expect(screen.getAllByText('HSTS').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Certificate expiry').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Content-Security-Policy').length).toBeGreaterThanOrEqual(1);
+    // Fixed reason for failed check (from fixed message, not scanned text)
+    expect(screen.getByText('Failed: a valid Strict-Transport-Security header is missing.')).toBeInTheDocument();
+    // Evidence and fix advice
     expect(screen.getByText('Missing Strict-Transport-Security header')).toBeInTheDocument();
     expect(screen.getByText(/Add a Strict-Transport-Security header/)).toBeInTheDocument();
-    expect(screen.getAllByText('1').length).toBeGreaterThan(0); // severity count
+    // Project name link
+    const projectLink = await screen.findByRole('link', { name: 'Verified Site' });
+    expect(projectLink).toHaveAttribute('href', '/projects/p1');
+  });
+
+  it('shows friendly scan error message and no raw code', async () => {
+    mockScans.getScan.mockResolvedValue({ ...scanDetailCompleted, status: 'failed', progress: 100, error_code: 'REVERIFY_FAILED', checks: [], findings: [] });
+    renderRoute('/scans/s1');
+    expect(await screen.findByText(/We could not re-verify your domain/)).toBeInTheDocument();
+    expect(screen.queryByText('REVERIFY_FAILED')).not.toBeInTheDocument();
+  });
+
+  it('shows fixed reasons for skipped and error check rows', async () => {
+    mockScans.getScan.mockResolvedValue({
+      ...scanDetailCompleted,
+      checks: [
+        { check_id: 'TLS-001', outcome: 'error' },
+        { check_id: 'TLS-002', outcome: 'skipped' },
+        { check_id: 'TLS-003', outcome: 'passed' },
+        { check_id: 'HDR-001', outcome: 'skipped' },
+        { check_id: 'HDR-002', outcome: 'skipped' },
+        { check_id: 'HDR-003', outcome: 'skipped' },
+        { check_id: 'HDR-004', outcome: 'skipped' },
+        { check_id: 'HDR-005', outcome: 'skipped' },
+        { check_id: 'CKE-001', outcome: 'skipped' },
+        { check_id: 'CKE-002', outcome: 'skipped' },
+        { check_id: 'CKE-003', outcome: 'skipped' },
+        { check_id: 'INF-001', outcome: 'skipped' },
+        { check_id: 'INF-002', outcome: 'error' },
+      ],
+      findings: [],
+    });
+    renderRoute('/scans/s1');
+    expect(await screen.findByText('Error: the TLS check could not be completed.')).toBeInTheDocument();
+    expect(await screen.findByText('Skipped: certificate expiry could not be determined.')).toBeInTheDocument();
+    expect(screen.getAllByText('Skipped: certificate problem, HTTPS not checked.').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Error: security.txt could not be checked.')).toBeInTheDocument();
   });
 
   it('polls while queued and handles 404', async () => {

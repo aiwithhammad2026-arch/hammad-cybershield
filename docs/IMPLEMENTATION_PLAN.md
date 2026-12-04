@@ -17,6 +17,13 @@ One phase at a time. Stop for approval after each.
 | 10 | AI assistant (optional provider) | Works with `none`; injection tests pass |
 | 11 | Hardening, accessibility, performance, backup and restore, demo build | Release checklist complete |
 
+### Phase 6 delivered (on `phase/6-scanner`, not merged)
+- DB-backed scan queue/worker with atomic claim (2 running max), heartbeat, stale-scan handling, cancel, and re-verification before checks.
+- SafeClient-only target networking: DNS/IP guard, redirect limits, TLS probe, request budget/deadline, sanitized logging/evidence.
+- 13 passive checks from `docs/MASTER_PROMPT.md`: TLS-001..003, HDR-001..005, CKE-001..003, INF-001..002.
+- Real `/scanner`, `/scans`, `/scans/:id` pages: verified project picker, auth checkbox, polling, cancel, 13 check rows, findings with evidence/fix advice, severity counts, friendly scan error messages, plain-text rendering.
+- Demo mode remains separate and never calls the real API.
+
 ## Release checklist
 - [ ] All tests in [TESTING](TESTING.md) pass
 - [ ] Dependency audits reviewed

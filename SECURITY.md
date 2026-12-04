@@ -66,6 +66,7 @@ Tests inject a fake resolver. There is no setting that disables these protection
 - Report file names are server-generated; never build paths from user input
 - Secrets only in `.env`; app refuses to start with a placeholder `SECRET_KEY` in production
 - Audit: login, password change, verification, scan start, finding status change, deletion
+- Scan UI shows scanned evidence as plain text; check reasons and scan error messages are fixed application strings, never scanned response content
 
 ## AI
 - Off by default
