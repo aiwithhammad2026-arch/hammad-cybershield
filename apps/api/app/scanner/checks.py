@@ -682,6 +682,51 @@ def check_inf_002(
     )
 
 
+REMEDIATION_BY_CHECK_ID: dict[str, str] = {
+    "TLS-001": (
+        "Install a valid certificate from a trusted CA and ensure the full chain is served. "
+        "Renew expired certificates immediately."
+    ),
+    "TLS-002": ("Renew the TLS certificate before it expires and automate renewal where possible."),
+    "TLS-003": (
+        "Configure HTTP (port 80) to redirect to HTTPS with a 301/308 redirect to the same "
+        "host and path."
+    ),
+    "HDR-001": (
+        "Add a Strict-Transport-Security header with a strong max-age "
+        "(e.g. max-age=31536000; includeSubDomains) after confirming HTTPS works everywhere."
+    ),
+    "HDR-002": (
+        "Add an enforcing Content-Security-Policy header tailored to your site. "
+        "Start with a restrictive policy and relax only what is needed."
+    ),
+    "HDR-003": "Set X-Frame-Options to DENY or SAMEORIGIN, or use CSP frame-ancestors.",
+    "HDR-004": "Add the header: X-Content-Type-Options: nosniff.",
+    "HDR-005": (
+        "Add a Referrer-Policy header (e.g. strict-origin-when-cross-origin or no-referrer) "
+        "appropriate for your application."
+    ),
+    "CKE-001": "Set the Secure flag on cookies so they are only sent over HTTPS.",
+    "CKE-002": (
+        "Set the HttpOnly flag on session cookies to reduce exposure to client-side script access."
+    ),
+    "CKE-003": (
+        "Set an explicit SameSite attribute (Lax, Strict, or None with Secure) on cookies."
+    ),
+    "INF-001": (
+        "Configure the server/framework to remove or generalize Server and X-Powered-By "
+        "version numbers."
+    ),
+    "INF-002": (
+        "Publish a /.well-known/security.txt file with at least a Contact line per RFC 9116."
+    ),
+}
+
+
+def remediation_for_check(check_id: str) -> str | None:
+    return REMEDIATION_BY_CHECK_ID.get(check_id)
+
+
 # Registry for engine
 HTTPS_PAGE_CHECKS = [
     check_hdr_001,

@@ -134,6 +134,7 @@ const scanDetailCompleted = {
       first_seen_at: '2026-12-01T00:00:02Z',
       last_seen_at: '2026-12-01T00:00:02Z',
       evidence: 'Missing Strict-Transport-Security header',
+      remediation: 'Add a Strict-Transport-Security header with a strong max-age (e.g. max-age=31536000; includeSubDomains) after confirming HTTPS works everywhere.',
     },
   ],
 };

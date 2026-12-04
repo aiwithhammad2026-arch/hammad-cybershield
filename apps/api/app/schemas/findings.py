@@ -18,10 +18,17 @@ class FindingResponse(StrictModel):
     last_seen_at: str
 
 
+class FindingOccurrenceResponse(StrictModel):
+    scan_id: str
+    scan_created_at: str | None = None
+    scan_path: str | None = None
+    evidence: str
+
+
 class FindingDetailResponse(FindingResponse):
     evidence: str | None = None
     remediation: str | None = None
-    occurrences: list[dict[str, object]] = Field(default_factory=list)
+    occurrences: list[FindingOccurrenceResponse] = Field(default_factory=list)
 
 
 class FindingUpdateRequest(StrictModel):

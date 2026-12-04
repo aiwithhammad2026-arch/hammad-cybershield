@@ -604,9 +604,7 @@ export interface components {
             /** Last Seen At */
             last_seen_at: string;
             /** Occurrences */
-            occurrences?: {
-                [key: string]: unknown;
-            }[];
+            occurrences?: components["schemas"]["FindingOccurrenceResponse"][];
             /** Project Id */
             project_id: string;
             /** Remediation */
@@ -630,6 +628,17 @@ export interface components {
             page_size: number;
             /** Total */
             total: number;
+        };
+        /** FindingOccurrenceResponse */
+        FindingOccurrenceResponse: {
+            /** Evidence */
+            evidence: string;
+            /** Scan Created At */
+            scan_created_at?: string | null;
+            /** Scan Id */
+            scan_id: string;
+            /** Scan Path */
+            scan_path?: string | null;
         };
         /** FindingResponse */
         FindingResponse: {
@@ -946,6 +955,8 @@ export interface components {
             last_seen_at: string;
             /** Project Id */
             project_id: string;
+            /** Remediation */
+            remediation?: string | null;
             /** Severity */
             severity: string;
             /** Status */
@@ -1508,6 +1519,7 @@ export interface operations {
                 category?: string | null;
                 status?: string | null;
                 project_id?: string | null;
+                check_id?: string | null;
                 page?: number;
                 page_size?: number;
                 sort?: string | null;
@@ -1528,17 +1540,17 @@ export interface operations {
                     "application/json": components["schemas"]["FindingListResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Not Implemented */
-            501: {
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1568,6 +1580,24 @@ export interface operations {
                     "application/json": components["schemas"]["FindingDetailResponse"];
                 };
             };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1575,15 +1605,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };

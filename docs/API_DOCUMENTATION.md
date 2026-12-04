@@ -60,9 +60,9 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | \POST /scans/{id}/cancel\ | â€” | 202 (queued -> cancelled, running -> cancel requested) |
 
 Worst-case SafeClient budget per scan (Stage 6.3; redirects count as requests): re-verification file fetch (1 + up to 3 redirects = 4) + shared HTTPS page fetch (1) + HTTP no-follow for TLS-003 (1) + security.txt fetch (1) + TLS handshake probe (1 request-unit) = 8 worst-case request-units, within `MAX_REQUESTS_PER_CLIENT=10` and a single 60s total deadline per scan/client. When the budget runs out, the engine must report remaining checks as `error` or `skipped`, never as findings. Query strings are never logged or stored.
-| `GET /findings` | severity, category, status, project_id | list |
-| `GET /findings/{id}` | â€“ | detail, evidence, remediation |
-| `PATCH /findings/{id}` | status, reason | 200 |
+| `GET /findings` | project_id, severity, status, category, check_id, sort, page, page_size | list (invalid filters/sort -> 422; sort: severity,-severity,last_seen_at,-last_seen_at,first_seen_at,-first_seen_at) |
+| `GET /findings/{id}` | severity, category, status, project_id | detail, evidence, remediation, occurrences |
+| `PATCH /findings/{id}` | status, reason | 200 (Stage 7.2) |
 | `GET /reports` | project_id | list |
 | `POST /reports` | scan_id (completed) | 201 |
 | `GET /reports/{id}` | â€“ | preview data |
