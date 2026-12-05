@@ -46,7 +46,7 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | `POST /me/password` | current_password, new_password | 204, ends other sessions; wrong current password rate-limited (5/15 min per user) |
 | `GET /me/sessions` | â€“ | list |
 | `DELETE /me/sessions/{id}` | â€“ | 204 |
-| `GET /dashboard/summary` | â€“ | counts, severity, recent scans, projects, events |
+| `GET /dashboard/summary` | - | user-scoped SQL aggregates: totals, severity, open_critical/high, resolved, recent_scans, projects summary, events (status changes + scan completions, max 10), trend (last 14 completed scans) |
 | `GET /projects` | q, verified | list |
 | `POST /projects` | name, domain | 201 with token |
 | `GET /projects/{id}` | â€“ | project, trend |

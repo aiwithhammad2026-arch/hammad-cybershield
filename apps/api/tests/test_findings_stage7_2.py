@@ -187,7 +187,11 @@ def test_patch_finding_transitions_audit_and_validation(app_client: TestClient) 
         assert count == 1
 
     # forbidden: cannot set resolved manually
-    asyncio.run(_insert_finding(finding_id="no-res", project_id=p["id"], status="open", subject="sub-no-res"))
+    asyncio.run(
+        _insert_finding(
+            finding_id="no-res", project_id=p["id"], status="open", subject="sub-no-res"
+        )
+    )
     r = app_client.patch(
         "/api/v1/findings/no-res",
         json={"status": "resolved", "reason": None},
@@ -225,7 +229,9 @@ def test_patch_finding_transitions_audit_and_validation(app_client: TestClient) 
         assert asyncio.run(_count_audit("finding.status_change", f"{fid}:%")) == 0
 
     # same status = 200 no audit
-    asyncio.run(_insert_finding(finding_id="same1", project_id=p["id"], status="open", subject="sub-same1"))
+    asyncio.run(
+        _insert_finding(finding_id="same1", project_id=p["id"], status="open", subject="sub-same1")
+    )
     r = app_client.patch(
         "/api/v1/findings/same1", json={"status": "open", "reason": None}, headers=_auth(csrf)
     )
@@ -234,7 +240,9 @@ def test_patch_finding_transitions_audit_and_validation(app_client: TestClient) 
     assert asyncio.run(_count_audit("finding.status_change", "same1:%")) == 0
 
     # missing CSRF rejected
-    asyncio.run(_insert_finding(finding_id="csrf1", project_id=p["id"], status="open", subject="sub-csrf1"))
+    asyncio.run(
+        _insert_finding(finding_id="csrf1", project_id=p["id"], status="open", subject="sub-csrf1")
+    )
     r = app_client.patch(
         "/api/v1/findings/csrf1", json={"status": "false_positive", "reason": "reason ok"}
     )
@@ -242,7 +250,11 @@ def test_patch_finding_transitions_audit_and_validation(app_client: TestClient) 
     assert asyncio.run(_count_audit("finding.status_change", "csrf1:%")) == 0
 
     # reason validation
-    asyncio.run(_insert_finding(finding_id="reason1", project_id=p["id"], status="open", subject="sub-reason1"))
+    asyncio.run(
+        _insert_finding(
+            finding_id="reason1", project_id=p["id"], status="open", subject="sub-reason1"
+        )
+    )
     r = app_client.patch(
         "/api/v1/findings/reason1",
         json={"status": "false_positive", "reason": None},
@@ -283,7 +295,11 @@ def test_patch_finding_transitions_audit_and_validation(app_client: TestClient) 
 def test_patch_finding_other_user_gets_404(app_client: TestClient, monkeypatch) -> None:
     _, csrf_a = _register_and_login(app_client, email="a2@example.com")
     p = _create_project(app_client, csrf_a, name="P", domain="own.example.com")
-    asyncio.run(_insert_finding(finding_id="owned1", project_id=p["id"], status="open", subject="sub-owned1"))
+    asyncio.run(
+        _insert_finding(
+            finding_id="owned1", project_id=p["id"], status="open", subject="sub-owned1"
+        )
+    )
 
     monkeypatch.setenv("ALLOW_REGISTRATION", "true")
     get_settings.cache_clear()
@@ -304,7 +320,9 @@ def test_patch_finding_other_user_gets_404(app_client: TestClient, monkeypatch) 
 def test_patch_finding_concurrency_exactly_one_audit(app_client: TestClient) -> None:
     _, _csrf = _register_and_login(app_client, email="conc@example.com")
     p = _create_project(app_client, _csrf, name="P", domain="conc.example.com")
-    asyncio.run(_insert_finding(finding_id="conc1", project_id=p["id"], status="open", subject="sub-conc1"))
+    asyncio.run(
+        _insert_finding(finding_id="conc1", project_id=p["id"], status="open", subject="sub-conc1")
+    )
 
     def do_patch():
         c = TestClient(app_client.app, headers={"Origin": "http://testserver"})
@@ -436,7 +454,9 @@ def test_patch_while_scanner_writes_same_finding(app_client: TestClient) -> None
     _, _csrf = _register_and_login(app_client, email="race@example.com")
     p = _create_project(app_client, _csrf, name="P", domain="race.example.com")
     asyncio.run(_insert_scan(scan_id="scan-race", project_id=p["id"]))
-    asyncio.run(_insert_finding(finding_id="race1", project_id=p["id"], status="open", subject="sub-race1"))
+    asyncio.run(
+        _insert_finding(finding_id="race1", project_id=p["id"], status="open", subject="sub-race1")
+    )
 
     def do_patch():
         c = TestClient(app_client.app, headers={"Origin": "http://testserver"})
