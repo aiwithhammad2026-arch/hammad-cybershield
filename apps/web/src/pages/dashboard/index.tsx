@@ -33,6 +33,37 @@ function SeverityBar({ label, value, max }: { label: string; value: number; max:
   );
 }
 
+
+const STATUS_LABELS: Record<string, string> = {
+  open: 'Open',
+  resolved: 'Resolved',
+  false_positive: 'False positive',
+  accepted_risk: 'Accepted risk',
+};
+
+function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status.replaceAll('_', ' ');
+}
+
+function eventTypeLabel(type: string): string {
+  if (type === 'finding_status_change') return 'Status changed';
+  if (type === 'scan_completed') return 'Scan completed';
+  return type.replaceAll('_', ' ');
+}
+
+function eventMessage(e: { type: string; message: string }): string {
+  if (e.type === 'finding_status_change') {
+    const m = e.message.match(/\(([^)]+)\)/);
+    const detail = m?.[1] ?? '';
+    const parts = detail.split('->');
+    if (parts.length === 2) {
+      return `Status changed: ${statusLabel(parts[0].trim())} \u2192 ${statusLabel(parts[1].trim())}`;
+    }
+    return 'Status changed';
+  }
+  if (e.type === 'scan_completed') return e.message || 'Scan completed';
+  return e.message;
+}
 function TrendChart({ points }: { points: DashboardSummary['trend'] }) {
   if (points.length === 0) {
     return (
@@ -170,7 +201,7 @@ export function DashboardPage() {
                       <li key={s.id} className="min-w-0 rounded-[8px] border border-[var(--border)] p-3">
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge status={s.status} />
-                          <Link to={`/scans/${s.id}`} className="text-sm font-medium text-[var(--accent)] hover:underline">Scan {s.id.slice(0, 8)}</Link>
+                          <Link to={`/scans/${s.id}`} className="min-w-0 break-words text-sm font-medium text-[var(--accent)] hover:underline [overflow-wrap:anywhere]">{s.project_name} · {s.created_at.replace('T', ' ').slice(0, 19)}</Link>
                         </div>
                         <p className="mt-1 break-words text-sm [overflow-wrap:anywhere]">{s.project_name}</p>
                         <p className="mt-1 text-xs text-[var(--text-muted)]">{s.created_at.replace('T', ' ').slice(0, 19)} · {s.findings_count} findings seen</p>
@@ -209,10 +240,10 @@ export function DashboardPage() {
                     return (
                       <li key={`${e.type}-${e.at}-${idx}`} className="min-w-0 rounded-[8px] border border-[var(--border)] p-3 text-sm">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded-[6px] border border-[var(--border-control)] px-2 py-0.5 text-xs text-[var(--text-muted)]">{e.type.replace('_', ' ')}</span>
+                          <span className="rounded-[6px] border border-[var(--border-control)] px-2 py-0.5 text-xs text-[var(--text-muted)]">{eventTypeLabel(e.type)}</span>
                           <span className="text-xs text-[var(--text-muted)]">{e.at.replace('T', ' ').slice(0, 19)}</span>
                         </div>
-                        <p className="mt-1 break-words [overflow-wrap:anywhere]">{e.message}</p>
+                        <p className="mt-1 break-words [overflow-wrap:anywhere]">{eventMessage(e)}</p>
                         {href ? <Link to={href} className="mt-1 inline-block text-xs text-[var(--accent)] hover:underline">Open {e.finding_id ? 'finding' : 'scan'}</Link> : null}
                       </li>
                     );

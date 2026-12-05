@@ -78,9 +78,25 @@ describe('Dashboard 7.4b', () => {
     expect(screen.getByText('Resolved')).toBeInTheDocument();
     expect(screen.getAllByText('<script>alert(1)</script>').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('<b>xss</b>').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByRole('link', { name: /Scan scan-1/i })).toHaveAttribute('href', '/scans/scan-1');
+    // recent scan title is "<project name> · <date>" and short id is secondary text
+    expect(screen.getByRole('link', { name: /<b>xss<\/b> · 2026-12-01 00:00:00/ })).toHaveAttribute('href', '/scans/scan-1');
     expect(screen.getByRole('link', { name: '<script>alert(1)</script>' })).toHaveAttribute('href', '/projects/p1');
+    // event label/message readable
+    expect(screen.getByText('Status changed: Open → False positive')).toBeInTheDocument();
+    expect(screen.getAllByText(/^Status changed$/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('link', { name: 'Open finding' })).toHaveAttribute('href', '/vulnerabilities/f1');
+  });
+
+  it('caps trend bar width for a single scan', async () => {
+    mockApi.apiRequest.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/dashboard/summary') return { ...full, trend: [full.trend[0]] };
+      throw new Error(`unexpected ${path}`);
+    });
+    const { container } = renderRoute('/dashboard');
+    await screen.findByText('Open findings');
+    const rect = container.querySelector('svg rect');
+    expect(rect).not.toBeNull();
+    expect(Number(rect?.getAttribute('width'))).toBeLessThanOrEqual(48);
   });
 
   it('shows error state', async () => {
