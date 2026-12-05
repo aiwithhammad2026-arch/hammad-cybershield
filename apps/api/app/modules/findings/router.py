@@ -12,7 +12,6 @@ from app.schemas.common import ErrorResponse
 from app.schemas.findings import (
     FindingDetailResponse,
     FindingListResponse,
-    FindingResponse,
     FindingUpdateRequest,
 )
 
