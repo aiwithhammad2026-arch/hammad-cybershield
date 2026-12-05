@@ -11,8 +11,15 @@ class NotificationResponse(StrictModel):
 
 class NotificationListResponse(StrictModel):
     items: list[NotificationResponse]
+    total: int
+    page: int
+    page_size: int
     unread_count: int
 
 
 class NotificationUpdateRequest(StrictModel):
     read: bool
+
+
+class UnreadCountResponse(StrictModel):
+    unread_count: int

@@ -44,7 +44,8 @@ DOCUMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("GET", "/api/v1/reports/{report_id}/download"),
     ("DELETE", "/api/v1/reports/{report_id}"),
     ("GET", "/api/v1/notifications"),
-    ("PATCH", "/api/v1/notifications/{notification_id}"),
+    ("GET", "/api/v1/notifications/unread-count"),
+    ("PATCH", "/api/v1/notifications/{notification_id}/read"),
     ("POST", "/api/v1/notifications/read-all"),
     ("DELETE", "/api/v1/notifications"),
     ("GET", "/api/v1/assistant/status"),
@@ -83,6 +84,10 @@ IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("GET", "/api/v1/reports/{report_id}"),
     ("GET", "/api/v1/reports/{report_id}/download"),
     ("DELETE", "/api/v1/reports/{report_id}"),
+    ("GET", "/api/v1/notifications"),
+    ("GET", "/api/v1/notifications/unread-count"),
+    ("PATCH", "/api/v1/notifications/{notification_id}/read"),
+    ("POST", "/api/v1/notifications/read-all"),
 }
 
 
@@ -109,8 +114,7 @@ def test_documented_endpoints_exist_and_no_extra_api_routes() -> None:
 def test_stub_endpoints_return_not_implemented_with_error_format() -> None:
     client = _client()
     samples: list[tuple[str, str, dict[str, Any] | None]] = [
-        ("GET", "/api/v1/notifications", None),
-        ("PATCH", "/api/v1/notifications/123", {"read": True}),
+        ("DELETE", "/api/v1/notifications", None),
     ]
     for method, path, body in samples:
         response = client.request(method, path, json=body)
@@ -304,9 +308,6 @@ def test_every_stub_returns_501_not_implemented() -> None:
         ("GET", "/api/v1/reports/{report_id}"): None,
         ("GET", "/api/v1/reports/{report_id}/download"): None,
         ("DELETE", "/api/v1/reports/{report_id}"): None,
-        ("GET", "/api/v1/notifications"): None,
-        ("PATCH", "/api/v1/notifications/{notification_id}"): {"read": True},
-        ("POST", "/api/v1/notifications/read-all"): None,
         ("DELETE", "/api/v1/notifications"): None,
         ("GET", "/api/v1/assistant/status"): None,
         ("GET", "/api/v1/assistant/messages"): None,
