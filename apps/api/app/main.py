@@ -251,12 +251,34 @@ async def _load_session_for_request(request: Request):  # type: ignore[no-untype
         return session_row
 
 
+async def _cleanup_orphan_report_files_best_effort() -> None:
+    import logging
+
+    from app.db.session import get_session_local
+    from app.modules.reports.repository import list_report_file_names
+    from app.modules.reports.storage import cleanup_orphan_report_files
+
+    logger = logging.getLogger(__name__)
+    settings = get_settings()
+    try:
+        session_local = get_session_local()
+        async with session_local() as db:
+            known = await list_report_file_names(db)
+        removed = cleanup_orphan_report_files(settings.reports_path, known)
+        if removed:
+            logger.info("report_orphan_cleanup_removed count=%s", removed)
+    except Exception:
+        logger.warning("report_orphan_cleanup_failed", exc_info=True)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     db_path = settings.database_path
     if db_path is not None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
+    settings.reports_path.mkdir(parents=True, exist_ok=True)
+    await _cleanup_orphan_report_files_best_effort()
     yield
 
 

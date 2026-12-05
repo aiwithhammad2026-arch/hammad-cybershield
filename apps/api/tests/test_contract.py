@@ -78,6 +78,11 @@ IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("GET", "/api/v1/findings"),
     ("GET", "/api/v1/findings/{finding_id}"),
     ("PATCH", "/api/v1/findings/{finding_id}"),
+    ("GET", "/api/v1/reports"),
+    ("POST", "/api/v1/reports"),
+    ("GET", "/api/v1/reports/{report_id}"),
+    ("GET", "/api/v1/reports/{report_id}/download"),
+    ("DELETE", "/api/v1/reports/{report_id}"),
 }
 
 
@@ -104,8 +109,8 @@ def test_documented_endpoints_exist_and_no_extra_api_routes() -> None:
 def test_stub_endpoints_return_not_implemented_with_error_format() -> None:
     client = _client()
     samples: list[tuple[str, str, dict[str, Any] | None]] = [
-        ("GET", "/api/v1/reports/123/download", None),
         ("GET", "/api/v1/notifications", None),
+        ("PATCH", "/api/v1/notifications/123", {"read": True}),
     ]
     for method, path, body in samples:
         response = client.request(method, path, json=body)

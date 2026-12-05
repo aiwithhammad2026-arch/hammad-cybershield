@@ -221,3 +221,36 @@ class FindingOccurrence(Base):
         ForeignKey("scans.id", ondelete="CASCADE"), primary_key=True
     )
     evidence: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class Report(Base):
+    __tablename__ = "reports"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    scan_id: Mapped[str] = mapped_column(ForeignKey("scans.id", ondelete="CASCADE"), nullable=False)
+    file_name: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    snapshot: Mapped[str] = mapped_column(Text, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[str] = mapped_column(String, nullable=False, default=utc_now_iso)
+
+    __table_args__ = (Index("reports_scan_created", "scan_id", "created_at"),)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    type: Mapped[str] = mapped_column(String, nullable=False)
+    payload: Mapped[str] = mapped_column(Text, nullable=False)
+    read_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[str] = mapped_column(String, nullable=False, default=utc_now_iso)
+
+    __table_args__ = (
+        CheckConstraint(
+            "type IN ('scan_completed','scan_failed','new_findings','security')",
+            name="ck_notifications_type",
+        ),
+        Index("notifications_user_created", "user_id", "created_at"),
+        Index("notifications_user_read", "user_id", "read_at"),
+    )

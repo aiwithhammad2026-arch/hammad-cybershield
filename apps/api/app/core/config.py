@@ -82,6 +82,9 @@ class Settings(BaseSettings):
     smtp_password: str = Field(default="", alias="SMTP_PASSWORD")
     smtp_from: str = Field(default="", alias="SMTP_FROM")
 
+    reports_dir: str = Field(default="", alias="REPORTS_DIR")
+    report_max_bytes: int = Field(default=2_000_000, alias="REPORT_MAX_BYTES")
+
     @field_validator("app_env")
     @classmethod
     def validate_app_env(cls, value: str) -> str:
@@ -135,6 +138,18 @@ class Settings(BaseSettings):
         if raw.startswith(":"):
             return None
         return Path(raw)
+
+    @property
+    def reports_path(self) -> Path:
+        if self.reports_dir.strip():
+            p = Path(self.reports_dir.strip())
+            if not p.is_absolute():
+                p = (ROOT_DIR / p).resolve()
+            return p
+        db = self.database_path
+        if db is not None:
+            return (db.parent / "reports").resolve()
+        return (ROOT_DIR / "data" / "reports").resolve()
 
 
 @lru_cache(maxsize=1)
