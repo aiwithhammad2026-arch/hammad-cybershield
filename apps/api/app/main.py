@@ -146,7 +146,8 @@ class BodySizeLimitMiddleware:
         async def replay_receive() -> Message:
             nonlocal body_sent
             if body_sent:
-                return {"type": "http.request", "body": b"", "more_body": False}
+                # Body was fully buffered above; forward disconnect/other messages.
+                return await receive()
             body_sent = True
             return {"type": "http.request", "body": body, "more_body": False}
 

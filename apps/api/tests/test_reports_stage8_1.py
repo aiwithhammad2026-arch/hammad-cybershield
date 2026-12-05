@@ -243,6 +243,28 @@ def test_project_delete_removes_report_files(client: TestClient) -> None:
     assert not path.exists()
 
 
+def test_report_download_via_api_returns_pdf(client: TestClient) -> None:
+    headers = _register(client, "dl@example.com", "Downloader")
+    project = _create_project(client, headers, "DL", "dl.example.com")
+    scan_id = _seed_completed_scan_with_hostile_finding(project_id=str(project["id"]), domain="dl.example.com")
+
+    created = client.post("/api/v1/reports", json={"scan_id": scan_id}, headers=headers)
+    assert created.status_code == 201, created.text
+    body = created.json()
+    report_id = body["id"]
+    file_name = body["file_name"]
+
+    dl = client.get(f"/api/v1/reports/{report_id}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.headers["content-type"].startswith("application/pdf")
+    cd = dl.headers.get("content-disposition", "")
+    assert "attachment" in cd.lower()
+    assert file_name in cd
+    assert dl.headers.get("x-content-type-options") == "nosniff"
+    assert dl.headers.get("cache-control") == "no-store"
+    assert dl.content.startswith(b"%PDF")
+
+
 def test_download_missing_file_returns_404(client: TestClient) -> None:
     headers = _register(client, "missing@example.com")
     project = _create_project(client, headers, "Miss", "missing.example.com")
@@ -274,6 +296,96 @@ def test_orphan_cleanup_removes_unknown_files(tmp_path: Path) -> None:
     assert known.exists()
     assert not orphan.exists()
     assert (reports_dir / "note.txt").exists()
+
+
+def test_body_size_middleware_forwards_disconnect_to_file_response(tmp_path: Path) -> None:
+    import asyncio
+    from typing import Any
+
+    from starlette.responses import FileResponse
+
+    from app.main import BodySizeLimitMiddleware
+
+    pdf = tmp_path / "r.pdf"
+    pdf.write_bytes(b"%PDF-1.4 test\n%%EOF\n")
+
+    async def file_app(scope: Any, receive: Any, send: Any) -> None:
+        response = FileResponse(str(pdf), media_type="application/pdf", filename="r.pdf")
+        await response(scope, receive, send)
+
+    app = BodySizeLimitMiddleware(file_app)
+    messages: list[dict[str, Any]] = [
+        {"type": "http.request", "body": b"", "more_body": False},
+        {"type": "http.disconnect"},
+    ]
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        if messages:
+            return messages.pop(0)
+        return {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    scope: dict[str, Any] = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "path": "/dl",
+        "raw_path": b"/dl",
+        "headers": [(b"host", b"testserver")],
+        "query_string": b"",
+        "server": ("testserver", 80),
+        "client": ("testclient", 50000),
+        "scheme": "http",
+    }
+
+    asyncio.run(asyncio.wait_for(app(scope, receive, send), timeout=5))
+    assert any(m.get("type") == "http.response.start" and m.get("status") == 200 for m in sent)
+
+
+
+def test_body_size_middleware_rejects_oversized_body() -> None:
+    import asyncio
+    from typing import Any
+
+    from app.main import BodySizeLimitMiddleware
+
+    async def inner_app(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    app = BodySizeLimitMiddleware(inner_app, max_bytes=5)
+    messages: list[dict[str, Any]] = [
+        {"type": "http.request", "body": b"123456", "more_body": False},
+    ]
+    sent: list[dict[str, Any]] = []
+
+    async def receive() -> dict[str, Any]:
+        if messages:
+            return messages.pop(0)
+        return {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    scope: dict[str, Any] = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/x",
+        "raw_path": b"/x",
+        "headers": [(b"host", b"testserver"), (b"content-length", b"6")],
+        "query_string": b"",
+        "server": ("testserver", 80),
+        "client": ("testclient", 50000),
+        "scheme": "http",
+    }
+
+    asyncio.run(asyncio.wait_for(app(scope, receive, send), timeout=5))
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 413
 
 
 def test_migration_0006_downgrade(tmp_path: Path) -> None:
