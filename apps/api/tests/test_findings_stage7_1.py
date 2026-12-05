@@ -231,7 +231,8 @@ def test_findings_severity_sort_uses_rank_not_alpha(app_client: TestClient) -> N
 
     asyncio.run(seed())
 
-    r = app_client.get("/api/v1/findings", params={"sort": "severity", "page_size": 50})
+    # "-" means most severe first (critical -> info), matching "-last_seen_at" = newest first.
+    r = app_client.get("/api/v1/findings", params={"sort": "-severity", "page_size": 50})
     assert r.status_code == 200
     assert [i["severity"] for i in r.json()["items"]] == [
         "critical",
@@ -240,7 +241,7 @@ def test_findings_severity_sort_uses_rank_not_alpha(app_client: TestClient) -> N
         "low",
         "info",
     ]
-    r = app_client.get("/api/v1/findings", params={"sort": "-severity", "page_size": 50})
+    r = app_client.get("/api/v1/findings", params={"sort": "severity", "page_size": 50})
     assert [i["severity"] for i in r.json()["items"]] == [
         "info",
         "low",

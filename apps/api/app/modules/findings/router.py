@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import error_response, get_request_id, not_implemented_response
+from app.core.errors import error_response, get_request_id
 from app.core.pagination import PaginationParams, pagination_params, validate_sort
 from app.db.session import get_db
 from app.modules.auth.service import AuthError
@@ -103,12 +103,28 @@ async def get_finding(
 
 @router.patch(
     "/{finding_id}",
-    response_model=FindingResponse,
-    responses={501: {"model": ErrorResponse}},
+    response_model=FindingDetailResponse,
+    responses={
+        401: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
 )
 async def update_finding(
     finding_id: str,
     body: FindingUpdateRequest,
     request: Request,
-) -> Response:
-    return not_implemented_response(request)
+    db: AsyncSession = Depends(get_db),
+) -> FindingDetailResponse | Response:
+    try:
+        data = await service.update_finding_status(
+            db,
+            request=request,
+            finding_id=finding_id,
+            status=body.status,
+            reason=body.reason,
+        )
+        return FindingDetailResponse.model_validate(data)
+    except (ServiceError, AuthError) as exc:
+        return _handle_error(request, exc)

@@ -319,8 +319,8 @@ async def record_finding(
         finding.severity = severity
         finding.confidence = confidence
         finding.category = category
-        # reopen if resolved/accepted_risk? "create or reopen" - reopen to open when seen again
-        if finding.status in {"resolved", "accepted_risk"}:
+        # Reopen only resolved findings. false_positive/accepted_risk stay (occurrence recorded).
+        if finding.status == "resolved":
             finding.status = "open"
             finding.status_reason = None
         await db.flush()

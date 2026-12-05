@@ -76,6 +76,7 @@ IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("POST", "/api/v1/scans/{scan_id}/cancel"),
     ("GET", "/api/v1/findings"),
     ("GET", "/api/v1/findings/{finding_id}"),
+    ("PATCH", "/api/v1/findings/{finding_id}"),
 }
 
 

@@ -57,8 +57,9 @@ async def list_findings(
         count_stmt = count_stmt.where(Finding.check_id == check_id)
 
     sort_map = {
-        "severity": SEVERITY_RANK.asc(),
-        "-severity": SEVERITY_RANK.desc(),
+        # "-" means "most severe / newest first" (matches -last_seen_at semantics).
+        "severity": SEVERITY_RANK.desc(),
+        "-severity": SEVERITY_RANK.asc(),
         "last_seen_at": Finding.last_seen_at.asc(),
         "-last_seen_at": Finding.last_seen_at.desc(),
         "first_seen_at": Finding.first_seen_at.asc(),
@@ -105,3 +106,22 @@ async def list_finding_occurrences(db: AsyncSession, *, finding_id: str) -> list
             }
         )
     return items
+
+
+async def guarded_update_finding_status(
+    db: AsyncSession,
+    *,
+    finding_id: str,
+    old_status: str,
+    new_status: str,
+    status_reason: str | None,
+) -> bool:
+    from sqlalchemy import update
+
+    result = await db.execute(
+        update(Finding)
+        .where(Finding.id == finding_id, Finding.status == old_status)
+        .values(status=new_status, status_reason=status_reason)
+    )
+    rowcount = int(getattr(result, "rowcount", 0) or 0)
+    return rowcount == 1
