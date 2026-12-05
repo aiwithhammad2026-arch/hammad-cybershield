@@ -301,7 +301,32 @@ export async function mockApi<T>(path: string, options: RequestOptions = {}): Pr
       last_seen_at: nowIso(),
       evidence: 'Strict-Transport-Security header not present.',
       remediation: 'Add HSTS header on HTTPS responses.',
-      occurrences: [],
+      occurrences: [
+        { scan_id: 'scan-1', scan_created_at: nowIso(), scan_path: '/', evidence: 'Strict-Transport-Security header not present.' },
+      ],
+    } as T;
+  }
+
+  if (path.match(/^\/api\/v1\/findings\/[^/]+$/) && method === 'PATCH') {
+    const body = (options.body ?? {}) as { status?: string; reason?: string | null };
+    return {
+      id: 'finding-1',
+      project_id: 'proj-1',
+      check_id: 'HDR-001',
+      endpoint: 'https://example.com/',
+      subject: '',
+      category: 'headers',
+      severity: 'medium',
+      confidence: 'high',
+      status: body.status ?? 'open',
+      status_reason: body.status === 'open' ? null : (body.reason ?? null),
+      first_seen_at: nowIso(),
+      last_seen_at: nowIso(),
+      evidence: 'Strict-Transport-Security header not present.',
+      remediation: 'Add HSTS header on HTTPS responses.',
+      occurrences: [
+        { scan_id: 'scan-1', scan_created_at: nowIso(), scan_path: '/', evidence: 'Strict-Transport-Security header not present.' },
+      ],
     } as T;
   }
 
