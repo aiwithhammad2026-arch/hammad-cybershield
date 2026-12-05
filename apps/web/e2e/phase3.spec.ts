@@ -10,6 +10,7 @@ const authedRoutes = [
   '/scans',
   '/scans/scan-1',
   '/vulnerabilities',
+  '/vulnerabilities/finding-1',
   '/projects',
   '/projects/proj-1',
   '/reports',
@@ -111,6 +112,27 @@ test('keyboard navigation, focus, drawer trap, escape close, focus return', asyn
   await page.keyboard.press('Escape');
   await expect(dialog).not.toBeVisible();
   await expect(openMenu).toBeFocused();
+});
+
+test('no horizontal overflow with long unbroken evidence at 390px and 1280px', async ({ page }) => {
+  const routes = ['/dashboard', '/vulnerabilities', '/vulnerabilities/finding-1', '/scans/scan-1'];
+  for (const width of [390, 1280] as const) {
+    for (const route of routes) {
+      const errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      await setup(page, { theme: 'dark', authed: true, width });
+      await page.goto(route, { waitUntil: 'load' });
+      await page.waitForTimeout(200);
+      const hasLongToken = await page.evaluate(() => document.body.innerText.includes('A'.repeat(100)));
+      // detail pages render evidence with the long token; dashboard/list do not.
+      if (route.includes('/finding-') || route.startsWith('/scans/')) {
+        expect(hasLongToken, `long token missing on ${route}`).toBeTruthy();
+      }
+      await checkNoOverflow(page);
+      expect(errors.filter((e) => !e.includes('favicon')), `${width} ${route}: ${errors.join('\n')}`).toEqual([]);
+      page.removeAllListeners('pageerror');
+    }
+  }
 });
 
 test('reduced motion disables transitions/animations', async ({ page }) => {

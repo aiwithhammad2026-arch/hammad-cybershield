@@ -534,34 +534,127 @@ export interface components {
             /** New Password */
             new_password: string;
         };
+        /** DashboardEvent */
+        DashboardEvent: {
+            /** At */
+            at: string;
+            /** Finding Id */
+            finding_id?: string | null;
+            /** Message */
+            message: string;
+            /** Project Id */
+            project_id?: string | null;
+            /** Scan Id */
+            scan_id?: string | null;
+            /** Type */
+            type: string;
+        };
+        /** DashboardProjectSummary */
+        DashboardProjectSummary: {
+            /** Domain */
+            domain: string;
+            /** Id */
+            id: string;
+            /** Last Scan At */
+            last_scan_at?: string | null;
+            /** Last Scan Status */
+            last_scan_status?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Open Findings
+             * @default 0
+             */
+            open_findings: number;
+        };
+        /** DashboardRecentScan */
+        DashboardRecentScan: {
+            /** Created At */
+            created_at: string;
+            /**
+             * Findings Count
+             * @default 0
+             */
+            findings_count: number;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Status */
+            status: string;
+        };
+        /** DashboardSeverity */
+        DashboardSeverity: {
+            /**
+             * Critical
+             * @default 0
+             */
+            critical: number;
+            /**
+             * High
+             * @default 0
+             */
+            high: number;
+            /**
+             * Info
+             * @default 0
+             */
+            info: number;
+            /**
+             * Low
+             * @default 0
+             */
+            low: number;
+            /**
+             * Medium
+             * @default 0
+             */
+            medium: number;
+        };
         /** DashboardSummary */
         DashboardSummary: {
             /** Events */
-            events: {
-                [key: string]: unknown;
-            }[];
+            events: components["schemas"]["DashboardEvent"][];
             /** Open Critical */
             open_critical: number;
             /** Open High */
             open_high: number;
             /** Projects */
-            projects: {
-                [key: string]: unknown;
-            }[];
+            projects: components["schemas"]["DashboardProjectSummary"][];
             /** Recent Scans */
-            recent_scans: {
-                [key: string]: unknown;
-            }[];
+            recent_scans: components["schemas"]["DashboardRecentScan"][];
             /** Resolved */
             resolved: number;
-            /** Severity */
-            severity: {
-                [key: string]: number;
-            };
-            /** Totals */
-            totals: {
-                [key: string]: number;
-            };
+            severity: components["schemas"]["DashboardSeverity"];
+            totals: components["schemas"]["DashboardTotals"];
+            /** Trend */
+            trend: components["schemas"]["DashboardTrendPoint"][];
+        };
+        /** DashboardTotals */
+        DashboardTotals: {
+            /** Findings */
+            findings: number;
+            /** Projects */
+            projects: number;
+            /** Scans */
+            scans: number;
+        };
+        /** DashboardTrendPoint */
+        DashboardTrendPoint: {
+            /** Findings Seen */
+            findings_seen: number;
+            /** Finished At */
+            finished_at: string;
+            /** Project Id */
+            project_id: string;
+            /** Project Name */
+            project_name: string;
+            /** Scan Id */
+            scan_id: string;
         };
         /** DeleteMeRequest */
         DeleteMeRequest: {
@@ -604,9 +697,7 @@ export interface components {
             /** Last Seen At */
             last_seen_at: string;
             /** Occurrences */
-            occurrences?: {
-                [key: string]: unknown;
-            }[];
+            occurrences?: components["schemas"]["FindingOccurrenceResponse"][];
             /** Project Id */
             project_id: string;
             /** Remediation */
@@ -630,6 +721,17 @@ export interface components {
             page_size: number;
             /** Total */
             total: number;
+        };
+        /** FindingOccurrenceResponse */
+        FindingOccurrenceResponse: {
+            /** Evidence */
+            evidence: string;
+            /** Scan Created At */
+            scan_created_at?: string | null;
+            /** Scan Id */
+            scan_id: string;
+            /** Scan Path */
+            scan_path?: string | null;
         };
         /** FindingResponse */
         FindingResponse: {
@@ -946,6 +1048,8 @@ export interface components {
             last_seen_at: string;
             /** Project Id */
             project_id: string;
+            /** Remediation */
+            remediation?: string | null;
             /** Severity */
             severity: string;
             /** Status */
@@ -1490,8 +1594,8 @@ export interface operations {
                     "application/json": components["schemas"]["DashboardSummary"];
                 };
             };
-            /** @description Not Implemented */
-            501: {
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1508,6 +1612,7 @@ export interface operations {
                 category?: string | null;
                 status?: string | null;
                 project_id?: string | null;
+                check_id?: string | null;
                 page?: number;
                 page_size?: number;
                 sort?: string | null;
@@ -1528,17 +1633,17 @@ export interface operations {
                     "application/json": components["schemas"]["FindingListResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Not Implemented */
-            501: {
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1568,6 +1673,24 @@ export interface operations {
                     "application/json": components["schemas"]["FindingDetailResponse"];
                 };
             };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1575,15 +1698,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
@@ -1609,20 +1723,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FindingResponse"];
+                    "application/json": components["schemas"]["FindingDetailResponse"];
                 };
             };
-            /** @description Validation Error */
-            422: {
+            /** @description Unauthorized */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Not Implemented */
-            501: {
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -14,26 +14,25 @@ type CheckMeta = {
   title: string;
   severity: string;
   category: string;
-  fix: string;
   failedReason: string;
   skippedReason: string;
   errorReason: string;
 };
 
 const CHECK_META: Record<string, CheckMeta> = {
-  'TLS-001': { title: 'TLS certificate', severity: 'high', category: 'tls', fix: 'Install a valid certificate from a trusted CA and ensure the full chain is served. Renew expired certificates immediately.', failedReason: 'Failed: the certificate is invalid, expired, or not trusted.', skippedReason: 'Skipped: the TLS certificate could not be checked.', errorReason: 'Error: the TLS check could not be completed.' },
-  'TLS-002': { title: 'Certificate expiry', severity: 'medium', category: 'tls', fix: 'Renew the TLS certificate before it expires and automate renewal where possible.', failedReason: 'Failed: the certificate expires within 30 days.', skippedReason: 'Skipped: certificate expiry could not be determined.', errorReason: 'Error: the certificate expiry check could not be completed.' },
-  'TLS-003': { title: 'HTTP to HTTPS redirect', severity: 'medium', category: 'tls', fix: 'Configure HTTP (port 80) to redirect to HTTPS with a 301/308 redirect to the same host and path.', failedReason: 'Failed: HTTP does not redirect to HTTPS.', skippedReason: 'Skipped: the HTTP redirect could not be checked.', errorReason: 'Error: the HTTP redirect check could not be completed.' },
-  'HDR-001': { title: 'HSTS', severity: 'medium', category: 'headers', fix: 'Add a Strict-Transport-Security header with a strong max-age (e.g. max-age=31536000; includeSubDomains) after confirming HTTPS works everywhere.', failedReason: 'Failed: a valid Strict-Transport-Security header is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'HDR-002': { title: 'Content-Security-Policy', severity: 'medium', category: 'headers', fix: 'Add an enforcing Content-Security-Policy header tailored to your site. Start with a restrictive policy and relax only what is needed.', failedReason: 'Failed: an enforcing Content-Security-Policy header is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'HDR-003': { title: 'Clickjacking protection', severity: 'low', category: 'headers', fix: 'Set X-Frame-Options to DENY or SAMEORIGIN, or use CSP frame-ancestors.', failedReason: 'Failed: clickjacking protection is missing or invalid.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'HDR-004': { title: 'X-Content-Type-Options', severity: 'low', category: 'headers', fix: 'Add the header: X-Content-Type-Options: nosniff.', failedReason: 'Failed: X-Content-Type-Options nosniff is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'HDR-005': { title: 'Referrer-Policy', severity: 'info', category: 'headers', fix: 'Add a Referrer-Policy header (e.g. strict-origin-when-cross-origin or no-referrer) appropriate for your application.', failedReason: 'Failed: a Referrer-Policy header is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'CKE-001': { title: 'Cookie Secure flag', severity: 'medium', category: 'cookies', fix: 'Set the Secure flag on cookies so they are only sent over HTTPS.', failedReason: 'Failed: a cookie is missing the Secure flag.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'CKE-002': { title: 'Session cookie HttpOnly', severity: 'medium', category: 'cookies', fix: 'Set the HttpOnly flag on session cookies to reduce exposure to client-side script access.', failedReason: 'Failed: a likely session cookie is missing the HttpOnly flag.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'CKE-003': { title: 'Cookie SameSite', severity: 'low', category: 'cookies', fix: 'Set an explicit SameSite attribute (Lax, Strict, or None with Secure) on cookies.', failedReason: 'Failed: a cookie is missing the SameSite attribute.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'INF-001': { title: 'Server version disclosure', severity: 'info', category: 'disclosure', fix: 'Configure the server/framework to remove or generalize Server and X-Powered-By version numbers.', failedReason: 'Failed: a server or framework version number was disclosed.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
-  'INF-002': { title: 'security.txt', severity: 'info', category: 'disclosure', fix: 'Publish a /.well-known/security.txt file with at least a Contact line per RFC 9116.', failedReason: 'Failed: security.txt was not found or is missing a Contact line.', skippedReason: 'Skipped: security.txt could not be checked.', errorReason: 'Error: security.txt could not be checked.' },
+  'TLS-001': { title: 'TLS certificate', severity: 'high', category: 'tls', failedReason: 'Failed: the certificate is invalid, expired, or not trusted.', skippedReason: 'Skipped: the TLS certificate could not be checked.', errorReason: 'Error: the TLS check could not be completed.' },
+  'TLS-002': { title: 'Certificate expiry', severity: 'medium', category: 'tls', failedReason: 'Failed: the certificate expires within 30 days.', skippedReason: 'Skipped: certificate expiry could not be determined.', errorReason: 'Error: the certificate expiry check could not be completed.' },
+  'TLS-003': { title: 'HTTP to HTTPS redirect', severity: 'medium', category: 'tls', failedReason: 'Failed: HTTP does not redirect to HTTPS.', skippedReason: 'Skipped: the HTTP redirect could not be checked.', errorReason: 'Error: the HTTP redirect check could not be completed.' },
+  'HDR-001': { title: 'HSTS', severity: 'medium', category: 'headers', failedReason: 'Failed: a valid Strict-Transport-Security header is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'HDR-002': { title: 'Content-Security-Policy', severity: 'medium', category: 'headers', failedReason: 'Failed: an enforcing Content-Security-Policy header is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'HDR-003': { title: 'Clickjacking protection', severity: 'low', category: 'headers', failedReason: 'Failed: clickjacking protection is missing or invalid.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'HDR-004': { title: 'X-Content-Type-Options', severity: 'low', category: 'headers', failedReason: 'Failed: X-Content-Type-Options nosniff is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'HDR-005': { title: 'Referrer-Policy', severity: 'info', category: 'headers', failedReason: 'Failed: a Referrer-Policy header is missing.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'CKE-001': { title: 'Cookie Secure flag', severity: 'medium', category: 'cookies', failedReason: 'Failed: a cookie is missing the Secure flag.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'CKE-002': { title: 'Session cookie HttpOnly', severity: 'medium', category: 'cookies', failedReason: 'Failed: a likely session cookie is missing the HttpOnly flag.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'CKE-003': { title: 'Cookie SameSite', severity: 'low', category: 'cookies', failedReason: 'Failed: a cookie is missing the SameSite attribute.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'INF-001': { title: 'Server version disclosure', severity: 'info', category: 'disclosure', failedReason: 'Failed: a server or framework version number was disclosed.', skippedReason: 'Skipped: certificate problem, HTTPS not checked.', errorReason: 'Error: the HTTPS response could not be checked.' },
+  'INF-002': { title: 'security.txt', severity: 'info', category: 'disclosure', failedReason: 'Failed: security.txt was not found or is missing a Contact line.', skippedReason: 'Skipped: security.txt could not be checked.', errorReason: 'Error: security.txt could not be checked.' },
 };
 
 const CHECK_ORDER = Object.keys(CHECK_META);
@@ -236,7 +235,7 @@ export function ScanDetailPage() {
                         <span className="text-[var(--text-muted)]">Confidence: {f.confidence}</span>
                       </div>
                       <h3 className="mt-2 font-semibold">{meta?.title ?? f.check_id}</h3>
-                      <div className="mt-1 text-[var(--text-muted)] break-all">
+                      <div className="mt-1 break-words text-[var(--text-muted)] [overflow-wrap:anywhere]">
                         <span className="font-medium text-[var(--text)]">Endpoint: </span>
                         <span>{f.endpoint}</span>
                         {f.subject ? <><span className="font-medium text-[var(--text)]"> · Subject: </span><span>{f.subject}</span></> : null}
@@ -247,7 +246,7 @@ export function ScanDetailPage() {
                       </div>
                       <div className="mt-3">
                         <div className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">Fix advice</div>
-                        <p className="mt-1 whitespace-pre-wrap break-words text-sm">{meta?.fix ?? 'Review the finding evidence and apply the appropriate remediation for this check.'}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{f.remediation ?? 'Review the finding evidence and apply the appropriate remediation for this check.'}</p>
                       </div>
                     </article>
                   );

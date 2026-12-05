@@ -14,6 +14,7 @@ import { ScannerPage } from './pages/scanner';
 import { ScansPage } from './pages/scans';
 import { ScanDetailPage } from './pages/scan-detail';
 import { VulnerabilitiesPage } from './pages/vulnerabilities';
+import { VulnerabilityDetailPage } from './pages/vulnerability-detail';
 import { ProjectsPage } from './pages/projects';
 import { ProjectDetailPage } from './pages/project-detail';
 import { ReportsPage } from './pages/reports';
@@ -62,6 +63,7 @@ export const routes: RouteObject[] = [
           { path: '/scans', element: <ScansPage /> },
           { path: '/scans/:id', element: <ScanDetailPage /> },
           { path: '/vulnerabilities', element: <VulnerabilitiesPage /> },
+          { path: '/vulnerabilities/:id', element: <VulnerabilityDetailPage /> },
           { path: '/projects', element: <ProjectsPage /> },
           { path: '/projects/:id', element: <ProjectDetailPage /> },
           { path: '/reports', element: <ReportsPage /> },

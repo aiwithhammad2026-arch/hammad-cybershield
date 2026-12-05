@@ -319,8 +319,8 @@ async def record_finding(
         finding.severity = severity
         finding.confidence = confidence
         finding.category = category
-        # reopen if resolved/accepted_risk? "create or reopen" - reopen to open when seen again
-        if finding.status in {"resolved", "accepted_risk"}:
+        # Reopen only resolved findings. false_positive/accepted_risk stay (occurrence recorded).
+        if finding.status == "resolved":
             finding.status = "open"
             finding.status_reason = None
         await db.flush()
@@ -368,11 +368,23 @@ async def list_scan_findings(
     db: AsyncSession, *, scan_id: str, project_id: str
 ) -> list[dict[str, object]]:
     # Return findings that have occurrences for this scan.
+    from sqlalchemy import case
+
+    from app.scanner.checks import remediation_for_check
+
+    severity_rank = case(
+        (Finding.severity == "critical", 0),
+        (Finding.severity == "high", 1),
+        (Finding.severity == "medium", 2),
+        (Finding.severity == "low", 3),
+        (Finding.severity == "info", 4),
+        else_=99,
+    )
     result = await db.execute(
         select(Finding, FindingOccurrence.evidence)
         .join(FindingOccurrence, FindingOccurrence.finding_id == Finding.id)
         .where(FindingOccurrence.scan_id == scan_id, Finding.project_id == project_id)
-        .order_by(Finding.severity.asc(), Finding.check_id.asc())
+        .order_by(severity_rank.asc(), Finding.check_id.asc())
     )
     items: list[dict[str, object]] = []
     for finding, evidence in result.all():
@@ -390,6 +402,7 @@ async def list_scan_findings(
                 "first_seen_at": finding.first_seen_at,
                 "last_seen_at": finding.last_seen_at,
                 "evidence": evidence,
+                "remediation": remediation_for_check(finding.check_id),
             }
         )
     return items

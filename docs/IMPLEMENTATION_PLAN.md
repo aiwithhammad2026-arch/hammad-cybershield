@@ -24,6 +24,12 @@ One phase at a time. Stop for approval after each.
 - Real `/scanner`, `/scans`, `/scans/:id` pages: verified project picker, auth checkbox, polling, cancel, 13 check rows, findings with evidence/fix advice, severity counts, friendly scan error messages, plain-text rendering.
 - Demo mode remains separate and never calls the real API.
 
+### Phase 7 delivered (on `phase/7-findings`, not merged)
+- Findings read API: ownership-scoped list/detail with validated filters (`project_id`, `severity`, `status`, `category`, `check_id`), pagination, severity-rank sort (`-severity` = most severe first), and single-source backend remediation by check ID.
+- Findings status lifecycle: guarded PATCH transitions with 409 conflict protection, CSRF, audit on real changes only, manual `resolved` forbidden (scan-only), reason required for `false_positive`/`accepted_risk` (3-500 chars, control chars stripped). Scanner reopens only `resolved`; `false_positive`/`accepted_risk` remain but occurrences/`last_seen_at` still recorded.
+- Dashboard summary API: user-scoped SQL aggregates (totals/severity/open+resolved, recent scans, project summary, recent events, 14-scan trend), no whole-table loads.
+- Web: real `/vulnerabilities` list + `/vulnerabilities/:id` detail with status-change dialog (accessible), real `/dashboard` (cards/severity/trend/recent scans/projects/events/empty states), hostile text rendered as plain text, overflow-safe evidence/detail layout, demo mode separate.
+
 ## Release checklist
 - [ ] All tests in [TESTING](TESTING.md) pass
 - [ ] Dependency audits reviewed

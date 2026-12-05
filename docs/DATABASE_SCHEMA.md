@@ -83,6 +83,10 @@ CREATE TABLE findings (
   last_seen_at TEXT NOT NULL,
   UNIQUE (project_id, check_id, endpoint, subject)
 );
+CREATE INDEX findings_project_status ON findings(project_id, status);
+CREATE INDEX findings_project_severity ON findings(project_id, severity);
+CREATE INDEX findings_project_check ON findings(project_id, check_id);
+CREATE INDEX findings_project_last_seen ON findings(project_id, last_seen_at);
 CREATE TABLE finding_occurrences (
   finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
   scan_id TEXT NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
@@ -140,3 +144,5 @@ RETURNING id;
 - Ownership: `findings`, `scans` and `reports` are reached through `projects.owner_id`; filter in every query
 - Delete report files when their rows are deleted (project or account removal)
 - Retention default: audit logs 90 days, rate limit rows 1 day
+
+-- Phase 7: findings read indexes (see migration 0005_phase7_findings_indexes.py)

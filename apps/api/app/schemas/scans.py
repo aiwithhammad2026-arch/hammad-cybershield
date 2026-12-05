@@ -78,6 +78,7 @@ class ScanFindingResponse(StrictModel):
     first_seen_at: str
     last_seen_at: str
     evidence: str
+    remediation: str | None = None
 
 
 class ScanDetailResponse(ScanResponse):
