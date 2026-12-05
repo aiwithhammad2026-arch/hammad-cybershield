@@ -164,6 +164,26 @@ def test_create_report_pdf_escapes_hostile_evidence_and_has_safe_download() -> N
     assert "authorization:" not in text.lower()
 
 
+def test_reports_endpoints_require_auth(client: TestClient) -> None:
+    anon = TestClient(client.app, raise_server_exceptions=False, headers={"Origin": "http://testserver"})
+    cases = [
+        ("GET", "/api/v1/reports"),
+        ("POST", "/api/v1/reports"),
+        ("GET", "/api/v1/reports/00000000-0000-0000-0000-000000000000"),
+        ("GET", "/api/v1/reports/00000000-0000-0000-0000-000000000000/download"),
+        ("DELETE", "/api/v1/reports/00000000-0000-0000-0000-000000000000"),
+    ]
+    for method, path in cases:
+        if method == "POST":
+            resp = anon.post(path, json={"scan_id": "00000000-0000-0000-0000-000000000000"})
+        else:
+            resp = anon.request(method, path)
+        assert resp.status_code == 401, (method, path, resp.status_code, resp.text)
+        body = resp.json()
+        assert body["error"]["code"] == "NOT_SIGNED_IN", (method, path, body)
+        assert "message" in body["error"]
+
+
 def test_report_ownership_404(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     headers_a = _register(client, "a@example.com", "A")
     project = _create_project(client, headers_a, "Aproj", "a.example.com")
