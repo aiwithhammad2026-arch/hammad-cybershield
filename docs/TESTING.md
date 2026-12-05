@@ -37,3 +37,8 @@ Tests never contact third-party sites. Use a fake resolver and recorded response
 
 ## Every check needs
 A passing case, a failing case and a malformed-input case.
+
+## Stage 7 (Findings + Dashboard)
+- Backend: findings list/detail ownership + filter validation + severity-rank sort, PATCH status lifecycle (allowed transitions, manual resolved forbidden, reason rules, control-char stripping), guarded update (409 on conflict), audit entry on real change only, scanner reopens only `resolved` (false_positive/accepted_risk kept; occurrence + last_seen_at still recorded), dashboard summary SQL aggregates (user-scoped, no whole-table loads) with query-count non-growth test (200 findings).
+- Frontend: Vitest coverage for vulnerabilities list/detail states, filters, status dialog/confirm, 404/409/422 handling, hostile evidence/plain-text rendering, dashboard loading/error/empty/real-data rendering.
+- E2E: Playwright includes overflow regression check (390px/1280px) with long unbroken evidence tokens on dashboard/vulnerabilities/vulnerability-detail/scan-detail.

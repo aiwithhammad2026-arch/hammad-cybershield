@@ -235,7 +235,7 @@ export function ScanDetailPage() {
                         <span className="text-[var(--text-muted)]">Confidence: {f.confidence}</span>
                       </div>
                       <h3 className="mt-2 font-semibold">{meta?.title ?? f.check_id}</h3>
-                      <div className="mt-1 text-[var(--text-muted)] break-all">
+                      <div className="mt-1 break-words text-[var(--text-muted)] [overflow-wrap:anywhere]">
                         <span className="font-medium text-[var(--text)]">Endpoint: </span>
                         <span>{f.endpoint}</span>
                         {f.subject ? <><span className="font-medium text-[var(--text)]"> · Subject: </span><span>{f.subject}</span></> : null}
@@ -246,7 +246,7 @@ export function ScanDetailPage() {
                       </div>
                       <div className="mt-3">
                         <div className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">Fix advice</div>
-                        <p className="mt-1 whitespace-pre-wrap break-words text-sm">{f.remediation ?? 'Review the finding evidence and apply the appropriate remediation for this check.'}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">{f.remediation ?? 'Review the finding evidence and apply the appropriate remediation for this check.'}</p>
                       </div>
                     </article>
                   );

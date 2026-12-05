@@ -118,15 +118,15 @@ export function VulnerabilitiesPage() {
       {!query.isLoading && !query.isError && items.length > 0 && (
         <div className="space-y-3">
           {items.map((f) => (
-            <Link key={f.id} to={`/vulnerabilities/${f.id}`} className="block rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-4 hover:bg-[var(--surface-muted)]">
-              <div className="flex flex-wrap items-center gap-2">
+            <Link key={f.id} to={`/vulnerabilities/${f.id}`} className="block min-w-0 rounded-[10px] border border-[var(--border)] bg-[var(--surface)] p-4 hover:bg-[var(--surface-muted)]">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <SeverityBadge severity={f.severity} />
                 <StatusBadge status={f.status} />
                 <span className="text-sm font-medium">{f.check_id}</span>
                 <span className="text-xs text-[var(--text-muted)]">{f.category}</span>
               </div>
-              <p className="mt-2 text-sm break-words">{projectName(projectsQuery.data, f.project_id)}</p>
-              <p className="mt-1 text-sm text-[var(--text-muted)] break-all">{f.endpoint}</p>
+              <p className="mt-2 text-sm break-words [overflow-wrap:anywhere]">{projectName(projectsQuery.data, f.project_id)}</p>
+              <p className="mt-1 text-sm text-[var(--text-muted)] break-words [overflow-wrap:anywhere]">{f.endpoint}</p>
               <p className="mt-2 text-xs text-[var(--text-muted)]">Last seen: {f.last_seen_at.replace('T', ' ').slice(0, 19)}</p>
             </Link>
           ))}

@@ -76,3 +76,11 @@ Tests inject a fake resolver. There is no setting that disables these protection
 
 ## Release gate
 All security tests in `docs/TESTING.md` pass and dependency audits are reviewed.
+
+
+## Finding lifecycle (Phase 7)
+- Manual status changes: `open -> false_positive|accepted_risk`, `false_positive|accepted_risk -> open`, `false_positive <-> accepted_risk`, `resolved -> open`. Users cannot set `resolved` manually (scan-only).
+- Reason required (3-500 chars, control chars stripped) for `false_positive`/`accepted_risk`.
+- Status updates use guarded DB update (`id + current status`) and return 409 on conflict; no lost update.
+- Every real status change writes an audit log entry (`finding.status_change`, target includes old/new status, user/ip). No-op same-status updates do not write audit entries.
+- Scanner reopens only `resolved` findings when observed again; `false_positive`/`accepted_risk` remain unchanged but occurrence and `last_seen_at` are recorded.
