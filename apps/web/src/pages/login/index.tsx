@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { login } from '../../api/auth';
 import { isApiError } from '../../api/client';
 import { IS_MOCK } from '../../api/env';
@@ -13,6 +13,10 @@ const NEUTRAL_LOGIN_ERROR = 'Invalid email or password.';
 
 export function LoginPage() {
   const { enterDemo, session, isError, refreshSession } = useSession();
+  const location = useLocation();
+  const notice = typeof (location.state as { notice?: unknown } | null)?.notice === 'string'
+    ? ((location.state as { notice?: string }).notice as string)
+    : null;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -61,6 +65,11 @@ export function LoginPage() {
   return (
     <div>
       <PageHeader title="Sign in" description="Access your Hammad CyberShield workspace." />
+      {notice ? (
+        <p role="status" className="mb-4 rounded-[6px] border border-[var(--success)] bg-[var(--surface-raised)] px-3 py-2 text-sm text-[var(--success)]">
+          {notice}
+        </p>
+      ) : null}
       {IS_MOCK ? (
         <div className="space-y-4">
           <p className="text-sm text-[var(--text-muted)]">

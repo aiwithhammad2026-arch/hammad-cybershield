@@ -40,12 +40,12 @@ Planned contract. Base path `/api/v1`. JSON over the same origin. FastAPI's Open
 | `POST /auth/logout` | â€“ | 204 |
 | `POST /auth/forgot-password` | email | 503 `EMAIL_NOT_CONFIGURED` for every address when email is not configured; otherwise 202 for every address (no account-existence leak) |
 | `POST /auth/reset-password` | token, password | 204, ends all sessions |
-| `GET /me` | â€“ | profile and preferences |
-| `PATCH /me` | name, theme, notify_scan, notify_findings | 200 |
-| `DELETE /me` | password | 204 |
-| `POST /me/password` | current_password, new_password | 204, ends other sessions; wrong current password rate-limited (5/15 min per user) |
-| `GET /me/sessions` | â€“ | list |
-| `DELETE /me/sessions/{id}` | â€“ | 204 |
+| `GET /me` | - | 200 `MeResponse` `{id,email,name,theme,notify_scan,notify_findings}` (401 if not signed in) |
+| `PATCH /me` | any subset of `name`, `theme` (`dark`|`light`|`system`), `notify_scan` (bool), `notify_findings` (bool) | 200 `MeResponse`; 401/403/422. Name is trimmed, 1-100 chars, rejects control chars (Unicode Cc) and bidi/format chars (`U+202A-U+202E,U+2066-U+2069,U+200E/U+200F`). Unknown fields rejected. No-op (no real change) makes no audit/write. |
+| `DELETE /me` | `{"password": string}` (min 12) | 204 + session cookie cleared. Auth checked before body validation (signed-out/missing/invalid body => 401 `NOT_SIGNED_IN`). Wrong password => 401 `BAD_CREDENTIALS` (rate-limited 5/15 min per user; 429 + `Retry-After`). Active queued/running owned scan => 409 `SCAN_IN_PROGRESS` (nothing deleted). 403 CSRF/origin, 422 invalid/unknown fields. Deletion is atomic in DB; audit PII (email/name/ip targets) scrubbed; report PDFs removed best-effort after commit. |
+| `POST /me/password` | current_password, new_password | 204; verifies current password, validates new password, ends other sessions, rotates current-session CSRF token (client must refetch `/auth/session`). Wrong current password rate-limited (5/15 min per user) => 401, 429 + `Retry-After`, 422 weak/invalid. |
+| `GET /me/sessions` | - | 200 `{items:[{id,user_agent,created_at,last_seen_at,expires_at,current}]}` (current device flagged) |
+| `DELETE /me/sessions/{id}` | - | 204. Ownership enforced (non-owned/missing => 404). Revoking current session clears session cookie (signs out). 401/403 as normal. |
 | `GET /dashboard/summary` | - | user-scoped SQL aggregates: totals, severity, open_critical/high, resolved, recent_scans, projects summary, events (status changes + scan completions, max 10), trend (last 14 completed scans) |
 | `GET /projects` | q, verified | list |
 | `POST /projects` | name, domain | 201 with token |
