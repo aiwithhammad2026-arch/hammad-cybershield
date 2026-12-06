@@ -119,6 +119,7 @@ export function ScanDetailPage() {
     onError: (err) => {
       if (isApiError(err)) {
         if (err.status === 401) {
+          void qc.invalidateQueries({ queryKey: ['session'] });
           void navigate('/login');
           return;
         }

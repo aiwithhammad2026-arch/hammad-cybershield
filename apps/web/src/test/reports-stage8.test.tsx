@@ -203,6 +203,9 @@ describe('Stage 8.3 reports', () => {
   });
 
   it('redirects to sign-in on 401 during report generation', async () => {
+    mockAuth.getSession
+      .mockResolvedValueOnce(signedIn)
+      .mockResolvedValue({ user: null, csrf_token: '', registration_open: false, email_enabled: false });
     mockReports.createReport.mockRejectedValue(
       new ApiError({ status: 401, code: 'NOT_SIGNED_IN', message: 'Not signed in.' }),
     );
