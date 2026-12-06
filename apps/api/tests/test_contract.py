@@ -62,6 +62,7 @@ IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("POST", "/api/v1/auth/forgot-password"),
     ("POST", "/api/v1/auth/reset-password"),
     ("GET", "/api/v1/me"),
+    ("PATCH", "/api/v1/me"),
     ("POST", "/api/v1/me/password"),
     ("GET", "/api/v1/me/sessions"),
     ("DELETE", "/api/v1/me/sessions/{session_id}"),
@@ -308,6 +309,7 @@ def test_every_stub_returns_501_not_implemented() -> None:
         ("GET", "/api/v1/reports/{report_id}"): None,
         ("GET", "/api/v1/reports/{report_id}/download"): None,
         ("DELETE", "/api/v1/reports/{report_id}"): None,
+        ("DELETE", "/api/v1/me"): {"password": "long-enough-password-123"},
         ("DELETE", "/api/v1/notifications"): None,
         ("GET", "/api/v1/assistant/status"): None,
         ("GET", "/api/v1/assistant/messages"): None,
@@ -326,8 +328,13 @@ def test_every_stub_returns_501_not_implemented() -> None:
         )
         body = valid_bodies.get((method, path))
         response = client.request(method, sample_path, json=body)
-        assert response.status_code == 501, (method, path, response.status_code, response.text)
-        assert response.json()["error"]["code"] == "NOT_IMPLEMENTED"
+        # /me stubs remain unimplemented but must return 401 when signed out (Phase 9.1 rule).
+        if path in {"/api/v1/me"} and method == "DELETE":
+            assert response.status_code == 401, (method, path, response.status_code, response.text)
+            assert response.json()["error"]["code"] == "NOT_SIGNED_IN"
+        else:
+            assert response.status_code == 501, (method, path, response.status_code, response.text)
+            assert response.json()["error"]["code"] == "NOT_IMPLEMENTED"
         assert response.headers.get("X-Request-ID")
 
 

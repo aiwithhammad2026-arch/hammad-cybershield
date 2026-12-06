@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from app.schemas.common import StrictModel
 
@@ -15,8 +15,8 @@ class MeResponse(StrictModel):
 class MeUpdateRequest(StrictModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     theme: str | None = Field(default=None, pattern="^(dark|light|system)$")
-    notify_scan: bool | None = None
-    notify_findings: bool | None = None
+    notify_scan: StrictBool | None = None
+    notify_findings: StrictBool | None = None
 
 
 class DeleteMeRequest(StrictModel):
