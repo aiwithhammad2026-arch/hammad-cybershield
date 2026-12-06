@@ -309,7 +309,6 @@ def test_every_stub_returns_501_not_implemented() -> None:
         ("GET", "/api/v1/reports/{report_id}"): None,
         ("GET", "/api/v1/reports/{report_id}/download"): None,
         ("DELETE", "/api/v1/reports/{report_id}"): None,
-        ("DELETE", "/api/v1/me"): {"password": "long-enough-password-123"},
         ("DELETE", "/api/v1/notifications"): None,
         ("GET", "/api/v1/assistant/status"): None,
         ("GET", "/api/v1/assistant/messages"): None,
