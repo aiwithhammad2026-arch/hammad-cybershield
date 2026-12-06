@@ -4,7 +4,7 @@ import asyncio
 from typing import Any, cast
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.core.config import get_settings
 from app.db.models import (
@@ -418,6 +418,116 @@ def test_delete_me_unknown_body_fields_422(client: TestClient) -> None:
     r = client.request("DELETE", "/api/v1/me", json={"password": "long-enough-password-123", "extra": "nope"}, headers=_headers(csrf))
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "VALIDATION_ERROR"
+
+
+
+def _full_text_search_tables(needles: list[str]) -> list[dict[str, Any]]:
+    """Return any (table,column,rowid,value) containing any needle (case-insensitive)."""
+    needles_l = [n.lower() for n in needles if n]
+    async def _run() -> list[dict[str, Any]]:
+        session_local = get_session_local()
+        async with session_local() as db:
+            tables = [r[0] for r in (await db.execute(text("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"))).all()]
+            hits: list[dict[str, Any]] = []
+            for table in tables:
+                cols = [r[1] for r in (await db.execute(text(f"PRAGMA table_info('{table}')"))).all()]
+                for col in cols:
+                    # check text/blob-ish by casting to text
+                    for needle in needles_l:
+                        rows = (
+                            await db.execute(
+                                text(
+                                    f'SELECT rowid, CAST("{col}" AS TEXT) FROM "{table}" '  # noqa: S608
+                                    f'WHERE lower(CAST("{col}" AS TEXT)) LIKE :n'
+                                ),
+                                {"n": f"%{needle}%"},
+                            )
+                        ).all()
+                        for rowid, val in rows:
+                            hits.append({"table": table, "column": col, "rowid": rowid, "value": val, "needle": needle})
+            return hits
+    return cast(list[dict[str, Any]], _run_async(_run()))
+
+
+def test_delete_me_scrubs_email_and_name_from_all_tables(client: TestClient, monkeypatch: Any) -> None:
+    monkeypatch.setenv("ALLOW_REGISTRATION", "true")
+    from app.core.config import get_settings as _gs
+    _gs.cache_clear()
+
+    email = "zed@example.com"
+    name = "Zed SecretName"
+    password = "long-enough-password-123"
+
+    # Register (creates session)
+    r = client.post("/api/v1/auth/register", json={"name": name, "email": email, "password": password, "accept_terms": True})
+    assert r.status_code == 201, r.text
+    user = r.json()["user"]
+
+    # logout
+    s = client.get("/api/v1/auth/session")
+    csrf = s.json()["csrf_token"]
+    lo = client.post("/api/v1/auth/logout", headers=_headers(csrf))
+    assert lo.status_code == 204
+
+    # failed login (wrong password) -> creates audit row with target=email, user_id NULL
+    bad = client.post("/api/v1/auth/login", json={"email": email, "password": "wrong-password-12345"})
+    assert bad.status_code == 401
+
+    # successful login
+    ok = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert ok.status_code == 200
+    s2 = client.get("/api/v1/auth/session")
+    csrf2 = s2.json()["csrf_token"]
+
+    # forgot password (endpoint may return 503 when email not enabled / 403 depending on auth state;
+    # simulate the audit rows that request_password_reset would create, which store the email as target).
+    _fp = client.post("/api/v1/auth/forgot-password", json={"email": email})
+    async def _add_forgot_audit() -> None:
+        session_local = get_session_local()
+        async with session_local() as db:
+            # Simulate both cases the service creates.
+            db.add(AuditLog(user_id=user["id"], action="password_reset_requested", target=email, ip="203.0.113.10", created_at="2026-01-01T00:00:00Z"))
+            db.add(AuditLog(user_id=None, action="password_reset_requested", target=email, ip="203.0.113.11", created_at="2026-01-01T00:00:00Z"))
+            await db.commit()
+    _run_async(_add_forgot_audit())
+
+    # password change
+    cp = client.post(
+        "/api/v1/me/password",
+        json={"current_password": password, "new_password": "another-long-password-123"},
+        headers=_headers(csrf2),
+    )
+    assert cp.status_code == 204
+    # password change rotated csrf; get fresh session
+    s3 = client.get("/api/v1/auth/session")
+    csrf3 = s3.json()["csrf_token"]
+
+    # create a second user whose data must remain untouched
+    client_b = TestClient(client.app, headers={"Origin": "http://testserver"})
+    email_b = "other@example.com"
+    name_b = "Other Person"
+    rb = client_b.post("/api/v1/auth/register", json={"name": name_b, "email": email_b, "password": password, "accept_terms": True})
+    assert rb.status_code == 201
+    sb = client_b.get("/api/v1/auth/session")
+    csrf_b = sb.json()["csrf_token"]
+    # give B some audit activity too
+    client_b.post("/api/v1/auth/logout", headers=_headers(csrf_b))
+    client_b.post("/api/v1/auth/login", json={"email": email_b, "password": password})
+
+    # delete A
+    dr = client.request("DELETE", "/api/v1/me", json={"password": "another-long-password-123"}, headers=_headers(csrf3))
+    assert dr.status_code == 204, dr.text
+
+    # full-text check: no email/name of A anywhere in any table
+    hits = _full_text_search_tables([email, name])
+    assert hits == [], hits
+
+    # other user's email still present in audit rows (untouched) and B can still work
+    hits_b = _full_text_search_tables([email_b])
+    assert len(hits_b) > 0
+    sb2 = client_b.get("/api/v1/auth/session")
+    assert sb2.status_code == 200
+    assert sb2.json()["user"]["email"] == email_b
 
 
 def test_delete_me_report_generation_race_orphan_cleanup_removes_stray_pdf(client: TestClient) -> None:

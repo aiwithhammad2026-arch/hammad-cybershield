@@ -163,9 +163,17 @@ async def delete_me(
 
         report_files = await me_repository.list_report_file_names_for_owner(db, user_id=user.id)
 
-        # Clear personal data on user's other audit rows.
+        # Scrub personal data from audit rows (keeps rows/actions/timestamps).
+        # - clears ip for user-owned rows
+        # - clears ip + redacts target for rows whose target == user email (incl. user_id NULL)
+        # - redacts target for user-owned rows whose target contains the email
         # AuditLog has `ip` only (no user_agent column exists in schema).
-        await me_repository.clear_audit_personal_data_for_user(db, user_id=user.id)
+        await me_repository.scrub_audit_personal_data_for_user(
+            db, user_id=user.id, email=user.email, name=user.name
+        )
+
+        # Remove rate-limit keys that contain the email (e.g. login:email:<email>).
+        await me_repository.delete_rate_limits_for_email(db, email=user.email)
 
         # One anonymized deletion audit row (no email/name/token).
         await create_audit_log(
@@ -180,7 +188,9 @@ async def delete_me(
         # findings/occurrences/reports/notifications.
         await db.execute(delete(User).where(User.id == user.id))
 
+        # Clear user-id keyed rate limits.
         await clear_rate_limit(db, key=f"account_delete:user:{user.id}")
+        await clear_rate_limit(db, key=f"pwchange:user:{user.id}")
         await db.commit()
     except DeleteMeError:
         raise
