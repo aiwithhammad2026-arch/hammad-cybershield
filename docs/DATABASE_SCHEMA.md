@@ -144,5 +144,7 @@ RETURNING id;
 - Ownership: `findings`, `scans` and `reports` are reached through `projects.owner_id`; filter in every query
 - Delete report files when their rows are deleted (project or account removal)
 - Retention default: audit logs 90 days, rate limit rows 1 day
+- Reports (Phase 8): PDF only, server-side UUID file names, snapshot at creation time; 10 reports/user/hour
+- Notifications (Phase 8): in-app only; payload is IDs/counts/status only (no evidence/URLs with query strings/secrets); email notifications deferred to Phase 9
 
 -- Phase 7: findings read indexes (see migration 0005_phase7_findings_indexes.py)

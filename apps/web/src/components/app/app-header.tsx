@@ -1,6 +1,8 @@
 import type { RefObject } from 'react';
 import { NavLink } from 'react-router';
-import { LogOut, Menu } from 'lucide-react';
+import { Bell, LogOut, Menu } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { getUnreadCount } from '../../api/notifications';
 import { Button } from '../ui/button';
 import { ThemeToggle } from '../ui/theme-toggle';
 
@@ -15,6 +17,15 @@ export function AppHeader({
   userName?: string | null;
   onSignOut: () => void;
 }) {
+  const unreadQuery = useQuery({
+    queryKey: ['notifications', 'unread-count'],
+    queryFn: getUnreadCount,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+    staleTime: 30_000,
+  });
+  const unreadCount = unreadQuery.data?.unread_count ?? 0;
+
   return (
     <header className="flex min-h-14 items-center justify-between gap-2 border-b border-[var(--border)] px-3 sm:px-4">
       <div className="flex min-w-0 items-center gap-2">
@@ -34,9 +45,18 @@ export function AppHeader({
       <div className="flex shrink-0 items-center gap-1 sm:gap-2">
         <NavLink
           to="/notifications"
-          className="hidden text-sm text-[var(--text-muted)] hover:text-[var(--text)] sm:inline"
+          className="relative inline-flex min-h-10 min-w-10 items-center justify-center rounded-[6px] px-2 text-[var(--text-muted)] hover:bg-[var(--surface-raised)] hover:text-[var(--text)]"
+          aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
         >
-          Notifications
+          <Bell size={18} aria-hidden="true" />
+          {unreadCount > 0 && (
+            <span
+              className="absolute right-1 top-1 inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-[var(--critical)] px-1 text-[10px] font-semibold leading-4 text-white"
+              aria-hidden="true"
+            >
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
         </NavLink>
         <ThemeToggle className="px-2 sm:px-4" />
         <Button variant="ghost" className="px-2 sm:px-4" onClick={onSignOut} aria-label="Sign out">

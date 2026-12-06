@@ -342,11 +342,49 @@ export async function mockApi<T>(path: string, options: RequestOptions = {}): Pr
   if (path === '/api/v1/reports' && method === 'GET') {
     return { items: [], total: 0, page: 1, page_size: 20 } as T;
   }
-  if (path === '/api/v1/notifications' && method === 'GET') {
+  if (path === '/api/v1/reports' && method === 'POST') {
+    const body = (options.body ?? {}) as { scan_id?: string };
     return {
-      items: [{ id: 'n1', type: 'scan_completed', payload: { domain: 'example.com' }, read_at: null, created_at: nowIso() }],
+      id: 'report-demo-1',
+      scan_id: body.scan_id ?? 'scan-1',
+      file_name: 'report-demo-1.pdf',
+      created_at: nowIso(),
+    } as T;
+  }
+  if (/^\/api\/v1\/reports\/.+/.test(path) && method === 'DELETE') {
+    return undefined as T;
+  }
+  if (path.startsWith('/api/v1/notifications') && method === 'GET' && path.includes('unread-count')) {
+    return { unread_count: 1 } as T;
+  }
+  if (path.startsWith('/api/v1/notifications') && method === 'GET') {
+    return {
+      items: [
+        {
+          id: 'n1',
+          type: 'scan_completed',
+          payload: { scan_id: 'scan-1', project_id: 'proj-1', status: 'completed', new_findings_count: 0, critical_count: 0, high_count: 0 },
+          read_at: null,
+          created_at: nowIso(),
+        },
+      ],
+      total: 1,
+      page: 1,
+      page_size: 20,
       unread_count: 1,
     } as T;
+  }
+  if (/^\/api\/v1\/notifications\/.+\/read$/.test(path) && method === 'PATCH') {
+    return {
+      id: path.split('/')[4],
+      type: 'scan_completed',
+      payload: { scan_id: 'scan-1', project_id: 'proj-1', status: 'completed', new_findings_count: 0, critical_count: 0, high_count: 0 },
+      read_at: nowIso(),
+      created_at: nowIso(),
+    } as T;
+  }
+  if (path === '/api/v1/notifications/read-all' && method === 'POST') {
+    return undefined as T;
   }
   if (path === '/api/v1/assistant/status' && method === 'GET') {
     return { provider: 'none', available: false } as T;

@@ -68,6 +68,15 @@ Tests inject a fake resolver. There is no setting that disables these protection
 - Audit: login, password change, verification, scan start, finding status change, deletion
 - Scan UI shows scanned evidence as plain text; check reasons and scan error messages are fixed application strings, never scanned response content
 
+## Reports and notifications (Phase 8)
+- Reports are **PDF only**, generated from a snapshot of scan data at creation time (no live rows).
+- Report PDFs are stored server-side with server-generated UUID file names under the configured reports directory; never build paths from user input.
+- Report download is owner-only and served as an attachment (`Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`).
+- Report creation is rate limited to **10 reports per user per hour** (429 with `Retry-After`).
+- Notifications are **in-app only** in Phase 8 (scan completed/failed, new critical/high findings). **Email notifications are deferred to Phase 9.**
+- Notification payloads contain IDs/counts/status only; never URLs with query strings, cookie/auth values, evidence text, or project/domain free text.
+- Notification creation is best-effort in its own transaction after scan finalization and must never change or fail the scan result.
+
 ## AI
 - Off by default
 - Send only check ID, title, severity and redacted evidence; no hostnames or email unless the user allows it
