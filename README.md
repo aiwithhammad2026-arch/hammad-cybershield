@@ -3,7 +3,7 @@
 
 Check websites you own for common security weaknesses, see the evidence, and learn how to fix them. Runs on your own computer: no VPS, no subscription.
 
-> **Status:** Phase 8 (reports + notifications) implemented on `phase/8-reports` (pending merge). Earlier phases are on `main`.
+> **Status:** Phase 8 complete and merged; next: Phase 9.
 
 ## Features (v1)
 - Domain ownership verification
