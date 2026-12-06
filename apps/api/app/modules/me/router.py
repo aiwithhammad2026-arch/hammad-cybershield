@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.errors import error_response, get_request_id, not_implemented_response
+from app.core.errors import error_response, get_request_id
 from app.db.session import get_db
 from app.modules.auth import repository
 from app.modules.auth.service import (
@@ -13,7 +13,8 @@ from app.modules.auth.service import (
     clear_session_cookie,
     require_current_session,
 )
-from app.modules.me.service import ServiceError, update_me
+from app.modules.me.service import DeleteMeError, ServiceError, update_me
+from app.modules.me.service import delete_me as delete_me_account
 from app.schemas.common import ErrorResponse
 from app.schemas.me import (
     ChangePasswordRequest,
@@ -95,14 +96,41 @@ async def patch_me(
     responses={
         401: {"model": ErrorResponse},
         403: {"model": ErrorResponse},
-        501: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse},
+    },
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "password": {
+                                "type": "string",
+                                "minLength": 12,
+                                "maxLength": 128,
+                                "title": "Password",
+                            }
+                        },
+                        "required": ["password"],
+                        "additionalProperties": False,
+                        "title": "DeleteMeRequest",
+                    }
+                }
+            },
+        }
     },
 )
 async def delete_me(
-    body: DeleteMeRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> Response:
+    # Check auth before body validation so signed-out returns 401 (not 422)
+    # even with bad/missing body.
     try:
         await require_current_session(db, request)
     except AuthError as exc:
@@ -112,7 +140,42 @@ async def delete_me(
             message=exc.message,
             request_id=get_request_id(request),
         )
-    return not_implemented_response(request)
+
+    try:
+        raw = await request.json()
+        body = DeleteMeRequest.model_validate(raw)
+    except Exception:
+        return error_response(
+            status_code=422,
+            code="VALIDATION_ERROR",
+            message="Invalid request body.",
+            request_id=get_request_id(request),
+        )
+
+    try:
+        await delete_me_account(db, request=request, password=body.password)
+    except AuthError as exc:
+        return error_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            request_id=get_request_id(request),
+        )
+    except DeleteMeError as exc:
+        resp = error_response(
+            status_code=exc.status_code,
+            code=exc.code,
+            message=exc.message,
+            request_id=get_request_id(request),
+        )
+        if exc.retry_after is not None:
+            resp.headers["Retry-After"] = str(exc.retry_after)
+        return resp
+
+    response = Response(status_code=204)
+    clear_session_cookie(response, settings, request)
+    # No CSRF cookie exists in this app (CSRF is a session-stored header token).
+    return response
 
 
 @router.post(
