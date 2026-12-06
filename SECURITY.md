@@ -77,6 +77,17 @@ Tests inject a fake resolver. There is no setting that disables these protection
 - Notification payloads contain IDs/counts/status only; never URLs with query strings, cookie/auth values, evidence text, or project/domain free text.
 - Notification creation is best-effort in its own transaction after scan finalization and must never change or fail the scan result.
 
+## Account deletion (Phase 9)
+- `DELETE /api/v1/me` requires an authenticated session, CSRF/origin checks, and the current password in the JSON body (`{"password": "..."}`).
+- Auth is checked before body validation (signed-out/missing/invalid body returns 401, not 422).
+- Failed deletion password attempts are rate limited (5 per 15 minutes per user; 429 with `Retry-After`); wrong password returns 401 and does not delete anything.
+- If the user owns any queued/running scan, deletion is rejected with 409 `SCAN_IN_PROGRESS` (nothing deleted).
+- Deletion runs in one DB transaction: active-scan check, audit PII scrub, anonymized deletion audit row, then user delete (FK cascades remove sessions, password resets, projects, scans, checks, findings, occurrences, reports, notifications).
+- Audit retention/privacy on delete: user-owned audit rows keep action/timestamp but have `ip` cleared and `target` redacted when it contains the user's email/name; rows whose target equals the user's email (including user_id NULL rows such as failed logins) are also scrubbed. One anonymized `account_delete_success` audit row is kept (`user_id` NULL, no email/name/ip/token).
+- Email-keyed rate-limit rows (e.g. `login:email:<email>`) are deleted; account/user-id deletion/change-password rate limits are cleared.
+- Report PDF files (and leftover `.tmp` files) are removed best-effort after commit; orphan PDF cleanup at startup removes stray UUID-named PDFs not referenced in DB.
+- On success the server returns 204 and clears the session cookie.
+
 ## AI
 - Off by default
 - Send only check ID, title, severity and redacted evidence; no hostnames or email unless the user allows it

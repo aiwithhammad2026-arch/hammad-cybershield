@@ -50,8 +50,19 @@ function formatWhen(value: string): string {
   return d.toLocaleString();
 }
 
+function cleanApiMessage(msg: string): string {
+  return msg.replace(/^Value error,\s*/i, '');
+}
+
+function cleanFieldErrors(fields: Record<string, string> | undefined): Record<string, string> {
+  if (!fields) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(fields)) out[k] = cleanApiMessage(v);
+  return out;
+}
+
 function messageFor(err: unknown, fallback: string): string {
-  if (isApiError(err)) return err.message || fallback;
+  if (isApiError(err)) return cleanApiMessage(err.message || fallback);
   return fallback;
 }
 
@@ -81,18 +92,26 @@ export function SettingsPage() {
   const [deleteErr, setDeleteErr] = useState('');
   const [deleteMsg, setDeleteMsg] = useState('');
 
+  const forceSignedOut = useCallback(async (notice?: string) => {
+    setCsrfToken('');
+    // Make sign-out immediate in UI, then confirm with server.
+    qc.setQueryData(['session'], { user: null, csrf_token: '', registration_open: false, email_enabled: false });
+    qc.removeQueries({ predicate: (q) => (Array.isArray(q.queryKey) ? q.queryKey[0] !== 'session' : true) });
+    try {
+      await refreshSession();
+    } catch {
+      // keep local signed-out state
+    }
+    navigate('/login', { replace: true, state: notice ? { notice } : undefined });
+  }, [navigate, qc, refreshSession]);
+
   const onAuthError = useCallback((err: unknown): boolean => {
     if (isApiError(err) && err.status === 401 && err.code !== 'BAD_CREDENTIALS') {
-      void (async () => {
-        setCsrfToken('');
-        qc.removeQueries({ predicate: (q) => q.queryKey[0] !== 'session' });
-        await refreshSession();
-        navigate('/login', { replace: true });
-      })();
+      void forceSignedOut();
       return true;
     }
     return false;
-  }, [navigate, qc, refreshSession]);
+  }, [forceSignedOut]);
 
   const meQuery = useQuery({
     queryKey: ['me'],
@@ -151,8 +170,8 @@ export function SettingsPage() {
       if (onAuthError(err)) return;
       setProfileMsg('');
       if (isApiError(err) && err.status === 422) {
-        setProfileFieldErrs(err.fields ?? {});
-        setProfileErr(err.message || 'Please check the highlighted fields.');
+        setProfileFieldErrs(cleanFieldErrors(err.fields));
+        setProfileErr(cleanApiMessage(err.message || 'Please check the highlighted fields.'));
         return;
       }
       setProfileErr(messageFor(err, 'Could not save profile.'));
@@ -216,9 +235,9 @@ export function SettingsPage() {
           return;
         }
         if (err.status === 422) {
-          const fields = err.fields ?? {};
+          const fields = cleanFieldErrors(err.fields);
           setPwFieldErrs(fields);
-          setPwErr(err.message || 'Please check the password requirements.');
+          setPwErr(cleanApiMessage(err.message || 'Please check the password requirements.'));
           return;
         }
         setPwErr(messageFor(err, 'Could not change password.'));
@@ -235,10 +254,7 @@ export function SettingsPage() {
       setSessionMsg(target.current ? '' : 'Session revoked.');
       setRevokeTarget(null);
       if (target.current) {
-        setCsrfToken('');
-        qc.clear();
-        qc.setQueryData(['session'], { user: null, csrf_token: '', registration_open: false, email_enabled: false });
-        navigate('/login', { replace: true });
+        await forceSignedOut();
         return;
       }
       await qc.invalidateQueries({ queryKey: ['me', 'sessions'] });
@@ -273,10 +289,7 @@ export function SettingsPage() {
       return deleteMe({ password: deletePassword });
     },
     onSuccess: async () => {
-      setCsrfToken('');
-      qc.clear();
-      qc.setQueryData(['session'], { user: null, csrf_token: '', registration_open: false, email_enabled: false });
-      navigate('/login', { replace: true, state: { notice: 'Your account was deleted.' } });
+      await forceSignedOut('Your account was deleted.');
     },
     onError: (err) => {
       if (onAuthError(err)) return;
