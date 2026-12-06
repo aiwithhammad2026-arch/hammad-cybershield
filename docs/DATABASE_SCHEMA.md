@@ -148,3 +148,11 @@ RETURNING id;
 - Notifications (Phase 8): in-app only; payload is IDs/counts/status only (no evidence/URLs with query strings/secrets); email notifications deferred to Phase 9
 
 -- Phase 7: findings read indexes (see migration 0005_phase7_findings_indexes.py)
+
+## Notes
+- All IDs are UUIDs. Times are ISO 8601 in UTC.
+- Keep `sqlite3` in requirements (stdlib) because it is used by the migration runner.
+- `scans.project_id` uses `ON DELETE CASCADE` (matches migration/model; no RESTRICT mismatch).
+- Deleting a project cascades to scans, findings and reports.
+- Account deletion (`DELETE /me`) runs in one DB transaction: blocks if any owned scan is queued/running; scrubs audit PII (clears `ip` on user-owned audit rows, redacts `target` containing the user's email/name, including user_id NULL rows matching the email) and inserts one anonymized `account_delete_success` audit row (`user_id` NULL, no email/name/ip/token); then deletes the user row. FK cascades remove sessions, password_resets, projects, scans, scan_checks, findings, finding_occurrences, reports, and notifications. Report PDF files and leftover `.tmp` files are removed from disk best-effort after commit; startup orphan cleanup removes stray UUID-named PDFs not referenced in DB. Email-keyed rate-limit rows are deleted during account deletion.
+- Email change and email notifications are deferred (Phase 9 stores in-app notification preferences only).

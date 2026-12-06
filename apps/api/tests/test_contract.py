@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -62,6 +63,8 @@ IMPLEMENTED_ENDPOINTS: set[tuple[str, str]] = {
     ("POST", "/api/v1/auth/forgot-password"),
     ("POST", "/api/v1/auth/reset-password"),
     ("GET", "/api/v1/me"),
+    ("PATCH", "/api/v1/me"),
+    ("DELETE", "/api/v1/me"),
     ("POST", "/api/v1/me/password"),
     ("GET", "/api/v1/me/sessions"),
     ("DELETE", "/api/v1/me/sessions/{session_id}"),
@@ -189,6 +192,37 @@ def test_404_405_500_use_error_format() -> None:
     assert "secret-db-password" not in json.dumps(payload)
     assert response_500.headers.get("X-Request-ID")
 
+
+
+def test_delete_me_openapi_documents_password_body_and_signed_out_still_401() -> None:
+    # Exported OpenAPI must document the body even though runtime parses it after auth.
+    schema_path = Path(__file__).resolve().parents[1] / "openapi.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    op = schema["paths"]["/api/v1/me"]["delete"]
+    rb = op["requestBody"]
+    assert rb["required"] is True
+    body_schema = rb["content"]["application/json"]["schema"]
+    # schema may be inline or a ref; support inline (our chosen form)
+    if "$ref" in body_schema:
+        ref = body_schema["$ref"].split("/")[-1]
+        body_schema = schema["components"]["schemas"][ref]
+    assert "password" in body_schema["properties"]
+    assert "password" in body_schema.get("required", [])
+
+    # Signed-out still returns 401 with missing or invalid body.
+    client = _client()
+    resp_missing = client.request("DELETE", "/api/v1/me")
+    assert resp_missing.status_code == 401
+    assert resp_missing.json()["error"]["code"] == "NOT_SIGNED_IN"
+
+    resp_invalid = client.request(
+        "DELETE",
+        "/api/v1/me",
+        content=b"not-json",
+        headers={"Content-Type": "application/json"},
+    )
+    assert resp_invalid.status_code == 401
+    assert resp_invalid.json()["error"]["code"] == "NOT_SIGNED_IN"
 
 def test_openapi_has_no_password_or_token_hash_fields() -> None:
     schema = create_app().openapi()
