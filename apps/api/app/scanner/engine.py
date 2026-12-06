@@ -77,18 +77,22 @@ async def _persist_check_and_finding(
     scan: Any,
     project: Any,
     result: CheckResult,
-) -> None:
+) -> tuple[bool, bool, str | None]:
+    """Persist check/finding. Returns (created, reopened, severity) for new/reopened findings."""
     async with session_local() as db:
         # final-write-if-still-running guard is enforced by checking scan status
         current = await repository.get_scan_by_id(db, scan.id)
         if current is None or current.status != "running":
             await db.rollback()
-            return
+            return (False, False, None)
         await repository.upsert_scan_check(
             db, scan_id=scan.id, check_id=result.check_id, outcome=result.outcome
         )
+        created = False
+        reopened = False
+        severity: str | None = None
         if result.outcome == "failed":
-            await repository.record_finding(
+            _finding, created, reopened = await repository.record_finding(
                 db,
                 project_id=project.id,
                 scan_id=scan.id,
@@ -100,6 +104,7 @@ async def _persist_check_and_finding(
                 confidence=result.confidence,
                 evidence=result.evidence,
             )
+            severity = result.severity
             await repository.resolve_findings_for_successful_check(
                 db,
                 project_id=project.id,
@@ -117,6 +122,7 @@ async def _persist_check_and_finding(
             )
         # error/skipped: do not resolve, do not create findings
         await db.commit()
+        return (created, reopened, severity)
 
 
 async def _mark_remaining(
@@ -230,9 +236,53 @@ async def run_scan(
         tls_connect_ip=hooks.tls_connect_ip,
     )
     if True:
+        completed = 0
+        total = len(all_checks)
+        new_critical = 0
+        new_high = 0
+        reopened_critical = 0
+        reopened_high = 0
+
+        async def _notify_after_finalize(status: str) -> None:
+            # Best-effort only; never affects scan result.
+            from app.modules.notifications.service import create_scan_notifications_best_effort
+
+            try:
+                await create_scan_notifications_best_effort(
+                    session_local,
+                    scan_id=scan_id,
+                    project_id=project_snapshot.id,
+                    owner_id=project_snapshot.owner_id,
+                    status=status,
+                    new_critical=new_critical,
+                    new_high=new_high,
+                    reopened_critical=reopened_critical,
+                    reopened_high=reopened_high,
+                )
+            except Exception:
+                logger.warning("notification_hook_failed scan_id=%s", scan_id, exc_info=True)
+
+        async def finalize_and_notify(
+            *_args: object,
+            status: str,
+            progress: int,
+            error_code: str | None = None,
+            **_kwargs: object,
+        ) -> bool:
+            ok = await _finalize(
+                session_local,
+                scan_id=scan_id,
+                status=status,
+                progress=progress,
+                error_code=error_code,
+            )
+            if ok and status in {"completed", "failed"}:
+                await _notify_after_finalize(status)
+            return ok
+
         # Re-verification first
         if await _is_cancelled(session_local, scan_id):
-            await _finalize(
+            await finalize_and_notify(
                 session_local, scan_id=scan_id, status="cancelled", progress=scan_snapshot.progress
             )
             return
@@ -242,7 +292,7 @@ async def run_scan(
             verified = False
         if not verified:
             # fail scan with safe code, send no check requests, keep verified_at
-            await _finalize(
+            await finalize_and_notify(
                 session_local,
                 scan_id=scan_id,
                 status="failed",
@@ -252,14 +302,20 @@ async def run_scan(
             return
 
         remaining = list(all_checks)
-        completed = 0
-        total = len(all_checks)
 
         async def _step(result: CheckResult) -> bool:
-            nonlocal completed
-            await _persist_check_and_finding(
+            nonlocal completed, new_critical, new_high, reopened_critical, reopened_high
+            created, reopened, severity = await _persist_check_and_finding(
                 session_local, scan=scan_snapshot, project=project_snapshot, result=result
             )
+            if created and severity == "critical":
+                new_critical += 1
+            elif created and severity == "high":
+                new_high += 1
+            elif reopened and severity == "critical":
+                reopened_critical += 1
+            elif reopened and severity == "high":
+                reopened_high += 1
             completed += 1
             progress = min(99, int(completed * 100 / total))
             async with session_local() as db:
@@ -279,7 +335,7 @@ async def run_scan(
 
         # TLS-001
         if await _is_cancelled(session_local, scan_id):
-            await _finalize(
+            await finalize_and_notify(
                 session_local,
                 scan_id=scan_id,
                 status="cancelled",
@@ -337,7 +393,7 @@ async def run_scan(
                         reason="Scan budget or deadline exhausted",
                     )
                     remaining.clear()
-                    await _finalize(
+                    await finalize_and_notify(
                         session_local, scan_id=scan_id, status="completed", progress=100
                     )
                     return
@@ -403,7 +459,7 @@ async def run_scan(
             "INF-001",
         ]
         if await _is_cancelled(session_local, scan_id):
-            await _finalize(
+            await finalize_and_notify(
                 session_local,
                 scan_id=scan_id,
                 status="cancelled",
@@ -474,7 +530,7 @@ async def run_scan(
                         reason="Scan budget or deadline exhausted",
                     )
                     remaining.clear()
-                    await _finalize(
+                    await finalize_and_notify(
                         session_local, scan_id=scan_id, status="completed", progress=100
                     )
                     return
@@ -503,7 +559,7 @@ async def run_scan(
                     continue
                 remaining.remove(cid)
                 if await _is_cancelled(session_local, scan_id):
-                    await _finalize(
+                    await finalize_and_notify(
                         session_local,
                         scan_id=scan_id,
                         status="cancelled",
@@ -552,7 +608,7 @@ async def run_scan(
         if "TLS-003" in remaining:
             remaining.remove("TLS-003")
             if await _is_cancelled(session_local, scan_id):
-                await _finalize(
+                await finalize_and_notify(
                     session_local,
                     scan_id=scan_id,
                     status="cancelled",
@@ -601,7 +657,7 @@ async def run_scan(
                         reason="Scan budget or deadline exhausted",
                     )
                     remaining.clear()
-                    await _finalize(
+                    await finalize_and_notify(
                         session_local, scan_id=scan_id, status="completed", progress=100
                     )
                     return
@@ -642,7 +698,7 @@ async def run_scan(
         if "INF-002" in remaining:
             remaining.remove("INF-002")
             if await _is_cancelled(session_local, scan_id):
-                await _finalize(
+                await finalize_and_notify(
                     session_local,
                     scan_id=scan_id,
                     status="cancelled",
@@ -692,7 +748,7 @@ async def run_scan(
                             reason="Scan budget or deadline exhausted",
                         )
                         remaining.clear()
-                        await _finalize(
+                        await finalize_and_notify(
                             session_local, scan_id=scan_id, status="completed", progress=100
                         )
                         return
@@ -738,6 +794,10 @@ async def run_scan(
 
         # finalize
         if await _is_cancelled(session_local, scan_id):
-            await _finalize(session_local, scan_id=scan_id, status="cancelled", progress=100)
+            await finalize_and_notify(
+                session_local, scan_id=scan_id, status="cancelled", progress=100
+            )
         else:
-            await _finalize(session_local, scan_id=scan_id, status="completed", progress=100)
+            await finalize_and_notify(
+                session_local, scan_id=scan_id, status="completed", progress=100
+            )

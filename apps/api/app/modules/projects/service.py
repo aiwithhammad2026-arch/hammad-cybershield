@@ -161,6 +161,14 @@ async def delete_project(db: AsyncSession, *, request: Request, project_id: str)
         raise ServiceError(404, "NOT_FOUND", "Not found.")
     project_id_value = project.id
     user_id = session.user.id
+    # Collect report file names before cascade delete removes report rows.
+    from app.core.config import get_settings
+    from app.modules.reports.repository import list_report_file_names_for_project
+    from app.modules.reports.storage import delete_report_file
+
+    report_files = await list_report_file_names_for_project(
+        db, project_id=project_id_value, owner_id=user_id
+    )
     await repository.delete_project(db, project)
     await create_audit_log(
         db,
@@ -170,6 +178,9 @@ async def delete_project(db: AsyncSession, *, request: Request, project_id: str)
         ip=_client_ip(request),
     )
     await db.commit()
+    settings = get_settings()
+    for name in report_files:
+        delete_report_file(settings.reports_path, name)
 
 
 async def _check_verify_rate_limit(db: AsyncSession, *, user_id: str) -> None:

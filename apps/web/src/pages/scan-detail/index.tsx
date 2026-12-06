@@ -1,8 +1,10 @@
-﻿import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams } from 'react-router';
+﻿import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from 'react-router';
 import { isApiError } from '../../api/client';
 import { getProject } from '../../api/projects';
 import { cancelScan, getScan, type ScanDetailResponse } from '../../api/scans';
+import { createReport, reportDownloadUrl, type ReportResponse } from '../../api/reports';
 import { Button } from '../../components/ui/button';
 import { EmptyState } from '../../components/ui/empty-state';
 import { ErrorState } from '../../components/ui/error-state';
@@ -82,6 +84,9 @@ export function ScanDetailPage() {
   const params = useParams();
   const id = params.id ?? '';
   const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [reportSuccess, setReportSuccess] = useState<ReportResponse | null>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   const query = useQuery({
     queryKey: ['scan', id],
@@ -98,6 +103,44 @@ export function ScanDetailPage() {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['scan', id] });
       await qc.invalidateQueries({ queryKey: ['scans'] });
+    },
+  });
+
+  const generateReportMutation = useMutation({
+    mutationFn: () => createReport({ scan_id: id }),
+    onMutate: () => {
+      setReportError(null);
+      setReportSuccess(null);
+    },
+    onSuccess: async (report) => {
+      setReportSuccess(report);
+      await qc.invalidateQueries({ queryKey: ['reports'] });
+    },
+    onError: (err) => {
+      if (isApiError(err)) {
+        if (err.status === 401) {
+          void qc.invalidateQueries({ queryKey: ['session'] });
+          void navigate('/login');
+          return;
+        }
+        if (err.code === 'SCAN_NOT_COMPLETED' || err.status === 409) {
+          setReportError('This scan is not completed yet. Wait for it to finish, then try again.');
+          return;
+        }
+        if (err.status === 429) {
+          const s = err.retryAfter;
+          if (s != null && s > 0) {
+            const mins = Math.ceil(s / 60);
+            setReportError(`You have reached the report limit (10 per hour). Try again in about ${mins} minute${mins === 1 ? '' : 's'}.`);
+          } else {
+            setReportError('You have reached the report limit (10 per hour). Please try again later.');
+          }
+          return;
+        }
+        setReportError(err.message || 'Could not generate report.');
+        return;
+      }
+      setReportError('Could not generate report.');
     },
   });
 
@@ -166,11 +209,35 @@ export function ScanDetailPage() {
             {isApiError(cancelMutation.error) && (
               <div className="mt-3 text-sm text-[var(--critical)]" role="alert">{formatApiError(cancelMutation.error)}</div>
             )}
-            {canCancel && (
-              <div className="mt-4">
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              {canCancel && (
                 <Button type="button" variant="secondary" disabled={cancelMutation.isPending} onClick={() => cancelMutation.mutate()}>
                   {cancelMutation.isPending ? 'Cancelling...' : 'Cancel scan'}
                 </Button>
+              )}
+              {scan.status === 'completed' && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={generateReportMutation.isPending}
+                  onClick={() => generateReportMutation.mutate()}
+                >
+                  {generateReportMutation.isPending ? 'Generating report...' : 'Generate report'}
+                </Button>
+              )}
+            </div>
+
+            {reportError && (
+              <div className="mt-3 text-sm text-[var(--critical)]" role="alert">
+                {reportError}
+              </div>
+            )}
+            {reportSuccess && (
+              <div className="mt-3 rounded-[8px] border border-[var(--border)] bg-[var(--bg-secondary)] p-3 text-sm" role="status" aria-live="polite">
+                <p>Report generated.</p>
+                <a className="mt-1 inline-block underline" href={reportDownloadUrl(reportSuccess.id)}>
+                  Download {reportSuccess.file_name}
+                </a>
               </div>
             )}
           </section>

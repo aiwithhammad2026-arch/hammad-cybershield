@@ -287,7 +287,8 @@ async def record_finding(
     severity: str,
     confidence: str,
     evidence: str,
-) -> Finding:
+) -> tuple[Finding, bool, bool]:
+    """Return (finding, created, reopened)."""
     now = utc_now_iso()
     result = await db.execute(
         select(Finding).where(
@@ -298,6 +299,8 @@ async def record_finding(
         )
     )
     finding = result.scalar_one_or_none()
+    created = False
+    reopened = False
     if finding is None:
         finding = Finding(
             project_id=project_id,
@@ -314,6 +317,7 @@ async def record_finding(
         )
         db.add(finding)
         await db.flush()
+        created = True
     else:
         finding.last_seen_at = now
         finding.severity = severity
@@ -323,6 +327,7 @@ async def record_finding(
         if finding.status == "resolved":
             finding.status = "open"
             finding.status_reason = None
+            reopened = True
         await db.flush()
 
     occ = await db.execute(
@@ -337,7 +342,7 @@ async def record_finding(
     else:
         occ_row.evidence = evidence
     await db.flush()
-    return finding
+    return finding, created, reopened
 
 
 async def resolve_findings_for_successful_check(

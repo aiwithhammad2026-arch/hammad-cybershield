@@ -68,10 +68,11 @@ Worst-case SafeClient budget per scan (Stage 6.3; redirects count as requests): 
 | `GET /reports/{id}` | â€“ | preview data |
 | `GET /reports/{id}/download` | â€“ | PDF |
 | `DELETE /reports/{id}` | â€“ | 204 |
-| `GET /notifications` | unread | list, `unread_count` |
-| `PATCH /notifications/{id}` | read | 200 |
-| `POST /notifications/read-all` | â€“ | 204 |
-| `DELETE /notifications` | â€“ | 204 |
+| `GET /notifications` | unread_only, page, page_size | paginated list, `unread_count` |
+| `GET /notifications/unread-count` | - | `{ unread_count }` |
+| `PATCH /notifications/{id}/read` | read | 200 notification |
+| `POST /notifications/read-all` | - | 204 |
+| `DELETE /notifications` | - | 204 (not implemented) |
 | `GET /assistant/status` | â€“ | provider, available |
 | `GET /assistant/messages` | finding_id | list |
 | `POST /assistant/messages` | finding_id, content (max 1000) | 201 answer |
