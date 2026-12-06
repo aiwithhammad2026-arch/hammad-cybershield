@@ -1,5 +1,6 @@
-from pydantic import Field, StrictBool
+from pydantic import Field, StrictBool, field_validator
 
+from app.core.validation import validate_person_name
 from app.schemas.common import StrictModel
 
 
@@ -17,6 +18,13 @@ class MeUpdateRequest(StrictModel):
     theme: str | None = Field(default=None, pattern="^(dark|light|system)$")
     notify_scan: StrictBool | None = None
     notify_findings: StrictBool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_person_name(value)
 
 
 class DeleteMeRequest(StrictModel):

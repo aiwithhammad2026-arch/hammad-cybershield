@@ -1,5 +1,6 @@
 from pydantic import EmailStr, Field, field_validator
 
+from app.core.validation import validate_person_name
 from app.schemas.common import StrictModel
 
 
@@ -21,6 +22,11 @@ class RegisterRequest(StrictModel):
     email: EmailStr
     password: str = Field(min_length=12, max_length=128)
     accept_terms: bool
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        return validate_person_name(value)
 
     @field_validator("accept_terms")
     @classmethod
